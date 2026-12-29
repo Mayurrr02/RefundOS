@@ -937,27 +937,25 @@ async def get_approval_ticket(
         )
     ).scalar_one_or_none()
 
-    prior_refund_count = int(
-        (
-            await session.execute(
-                select(func.count(RefundRequest.id)).where(
-                    RefundRequest.customer_id == req.customer_id,
-                    RefundRequest.id != req.id,
-                    RefundRequest.status == RefundRequestStatus.SUCCEEDED.value,
-                )
+    # Match the reviewer's order-level history and never combine customers or currencies.
+    history = (
+        await session.execute(
+            select(
+                func.count(RefundRequest.id.distinct()).label("request_count"),
+                func.coalesce(func.sum(RefundExecution.amount_minor), 0).label("amount"),
             )
-        ).scalar_one()
-    )
-    prior_refunded_amount = int(
-        (
-            await session.execute(
-                select(func.coalesce(func.sum(RefundExecution.amount_minor), 0)).where(
-                    RefundExecution.status == RefundExecutionStatus.SUCCEEDED.value,
-                    RefundExecution.refund_request_id != req.id,
-                )
+            .select_from(RefundRequest)
+            .join(RefundExecution, RefundExecution.refund_request_id == RefundRequest.id)
+            .where(
+                RefundRequest.order_id == req.order_id,
+                RefundRequest.customer_id == req.customer_id,
+                RefundRequest.id != req.id,
+                RefundRequest.status == RefundRequestStatus.SUCCEEDED.value,
+                RefundExecution.status == RefundExecutionStatus.SUCCEEDED.value,
+                RefundExecution.currency == order.currency,
             )
-        ).scalar_one()
-    )
+        )
+    ).one()
 
     return ApprovalCaseDetailResponse(
         refund_request=refund_resp,
@@ -1000,8 +998,8 @@ async def get_approval_ticket(
             if payment
             else None
         ),
-        prior_refund_count=prior_refund_count,
-        prior_refunded_amount_minor=prior_refunded_amount,
+        prior_refund_count=int(history.request_count),
+        prior_refunded_amount_minor=int(history.amount),
     )
 
 

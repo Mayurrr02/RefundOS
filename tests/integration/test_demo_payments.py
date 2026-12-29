@@ -79,6 +79,10 @@ def test_simulated_checkout_and_both_refund_paths() -> None:
             execute = f"/api/v1/refund-requests/{rid}/execute"
             if review:
                 assert refund["status"] == "awaiting_human_approval"
+                # The successful low-value refund belongs to a different order.
+                case = client.get(f"/api/v1/approval-tickets/{rid}", headers=staff).json()
+                assert case["prior_refund_count"] == 0
+                assert case["prior_refunded_amount_minor"] == 0
                 approved = client.post(
                     f"/api/v1/approval-tickets/{rid}/approve", headers=staff, json={}
                 )
