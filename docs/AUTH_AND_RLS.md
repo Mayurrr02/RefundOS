@@ -89,7 +89,7 @@ Certain operations must occur before a tenant context is selected (creating a ne
 
 ## 5. Local Development & Migration Commands
 
-1. **Ensure `.env` has Phase 1 variables** (see `.env.example`):
+1. **Ensure `.env` has Phase 1 variables** (see [environment setup](../README.md#environment-setup)):
    - `DATABASE_URL` pointing to `refundos_app`
    - `DATABASE_MIGRATION_URL` pointing to `refundos`
    - `AUTH_TOKEN_SECRET` (>= 32 characters, local-dev placeholder)

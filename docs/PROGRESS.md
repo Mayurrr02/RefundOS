@@ -45,7 +45,7 @@ Overall status: Phases 0–7 complete (verified)
 
 ## Implemented
 - **Phase 0 (Infrastructure, Docs, Frontends, Base API):**
-  - `.gitignore`, `.env.example`, `docker-compose.yml`, `.github/workflows/ci.yml`, `docs/ARCHITECTURE.md`, `docs/PROGRESS.md`, `README.md`.
+  - `.gitignore`, `docker-compose.yml`, `.github/workflows/ci.yml`, `docs/ARCHITECTURE.md`, `docs/PROGRESS.md`, `README.md`.
   - Next.js 16.5.1 (App Router, TypeScript, Tailwind CSS v4) apps in `apps/storefront`, `apps/admin`, and `apps/support` with `Dockerfile`s.
   - FastAPI app factory, health endpoints (`/health`, `/health/ready`, `/api/v1/status`), structured JSON logging, correlation IDs, error handlers, CORS, and OpenAPI docs.
 - **Phase 1 (Multi-tenancy, Auth, RBAC, PostgreSQL RLS):**

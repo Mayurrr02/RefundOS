@@ -776,7 +776,6 @@ refundos/
 │   ├── ARCHITECTURE.md
 │   └── PROGRESS.md
 ├── docker-compose.yml
-├── .env.example
 ├── .gitignore
 └── README.md
 ```

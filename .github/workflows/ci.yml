@@ -44,9 +44,12 @@ jobs:
 
       - name: Run all tests with PostgreSQL and Redis
         run: |
-          set -a
-          source .env.example
-          set +a
+          export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+          export POSTGRES_APP_PASSWORD="$(openssl rand -hex 24)"
+          export AUTH_TOKEN_SECRET="$(openssl rand -hex 32)"
+          export DATABASE_URL="postgresql+asyncpg://refundos_app:${POSTGRES_APP_PASSWORD}@localhost:5432/refundos"
+          export DATABASE_MIGRATION_URL="postgresql+asyncpg://refundos:${POSTGRES_PASSWORD}@localhost:5432/refundos"
+          export REDIS_URL="redis://localhost:6379/0"
           docker compose up -d --wait postgres redis
           uv run --frozen --extra dev alembic upgrade head
           uv run --frozen --extra dev pytest

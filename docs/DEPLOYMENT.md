@@ -14,7 +14,7 @@ This document describes the environment configuration, dependencies, database mi
 
 ---
 
-## 2. Environment Variables (`.env.example`)
+## 2. Environment Variables
 
 | Variable | Purpose | Production Requirement |
 |---|---|---|

@@ -41,7 +41,6 @@ RefundOS/
 │   ├── ARCHITECTURE.md      # Canonical architecture specification
 │   └── PROGRESS.md          # Verified progress and test log
 ├── docker-compose.yml
-├── .env.example
 └── .github/workflows/ci.yml
 ```
 
@@ -58,11 +57,27 @@ brew install uv pnpm
 
 ## Environment Setup
 
-1. Copy the environment template:
-   ```bash
-   cp .env.example .env
-   ```
-2. Review `.env` and adjust local ports or credentials if needed. Never commit `.env` or use live payment credentials in development.
+For a new local database, generate a private configuration once. Keep an existing `.env` if you already have one.
+
+```bash
+(
+  set -euC
+  umask 077
+  owner=$(openssl rand -hex 24)
+  runtime=$(openssl rand -hex 24)
+  cat > .env <<EOF
+POSTGRES_PASSWORD=$owner
+POSTGRES_APP_PASSWORD=$runtime
+DATABASE_MIGRATION_URL=postgresql+asyncpg://refundos:$owner@localhost:5432/refundos
+DATABASE_URL=postgresql+asyncpg://refundos_app:$runtime@localhost:5432/refundos
+REDIS_URL=redis://localhost:6379/0
+AUTH_TOKEN_SECRET=$(openssl rand -hex 32)
+CORS_ORIGINS=http://localhost:3000,http://localhost:3001,http://localhost:3002
+EOF
+)
+```
+
+See [deployment settings](docs/DEPLOYMENT.md) for optional integrations. Keep credentials local and use sandbox payment keys only.
 
 ## Local Development
 
