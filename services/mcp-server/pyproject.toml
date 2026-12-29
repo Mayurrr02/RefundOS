@@ -1,0 +1,9 @@
+[project]
+name = "refundos-mcp-server"
+version = "0.1.0"
+description = "RefundOS FastMCP tool server (Phase 4)"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastmcp>=2.2.0,<4.0.0",
+]

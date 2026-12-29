@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  docker-compose:
+    name: Validate Docker Compose
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate docker-compose.yml
+        run: docker compose config --quiet
+
+  backend:
+    name: Backend checks and full tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --frozen --extra dev --python 3.12
+
+      - name: Run Ruff check
+        run: uv run --frozen --extra dev ruff check .
+
+      - name: Run Ruff format check
+        run: uv run --frozen --extra dev ruff format --check .
+
+      - name: Type check backend
+        run: uv run --frozen --extra dev mypy
+
+      - name: Run all tests with PostgreSQL and Redis
+        run: |
+          set -a
+          source .env.example
+          set +a
+          docker compose up -d --wait postgres redis
+          uv run --frozen --extra dev alembic upgrade head
+          uv run --frozen --extra dev pytest
+
+  frontend:
+    name: Frontend Lint & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint frontend apps
+        run: pnpm lint
+
+      - run: pnpm typecheck
+      - run: pnpm test
+
+      - name: Build frontend apps
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:8000
+        run: pnpm build
+
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e

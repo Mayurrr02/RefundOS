@@ -1,0 +1,88 @@
+[build-system]
+requires = ["setuptools>=75.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "refundos"
+version = "0.1.0"
+description = "RefundOS multi-tenant autonomous refund management platform"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0,<1.0.0",
+    "uvicorn[standard]>=0.32.0,<1.0.0",
+    "pydantic>=2.10.0,<3.0.0",
+    "pydantic-settings>=2.6.0,<3.0.0",
+    "sqlalchemy[asyncio]>=2.0.36,<3.0.0",
+    "asyncpg>=0.30.0,<1.0.0",
+    "alembic>=1.14.0,<2.0.0",
+    "redis>=5.2.0,<6.0.0",
+    "argon2-cffi>=23.1.0,<26.0.0",
+    "pyjwt>=2.10.0,<3.0.0",
+    "httpx>=0.28.0,<1.0.0",
+    "fastmcp>=2.2.0,<4.0.0",
+    "langgraph>=0.4.0,<1.2.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0,<9.0.0",
+    "pytest-asyncio>=0.24.0,<1.0.0",
+    "httpx>=0.28.0,<1.0.0",
+    "ruff>=0.8.0,<1.0.0",
+    "mypy>=1.13.0,<2.0.0",
+]
+
+[tool.setuptools]
+packages = [
+    "refundos_api",
+    "refundos_api.auth",
+    "refundos_api.payments",
+    "refundos_api.routers",
+    "refundos_api.services",
+    "refundos_database",
+    "refundos_database.models",
+    "refundos_tenant_context",
+    "refundos_policy_engine",
+    "refundos_shared_schemas",
+    "refundos_mcp",
+    "refundos_agent",
+]
+
+[tool.setuptools.package-dir]
+refundos_api = "apps/api/refundos_api"
+"refundos_api.auth" = "apps/api/refundos_api/auth"
+"refundos_api.payments" = "apps/api/refundos_api/payments"
+"refundos_api.routers" = "apps/api/refundos_api/routers"
+"refundos_api.services" = "apps/api/refundos_api/services"
+refundos_database = "packages/database/refundos_database"
+"refundos_database.models" = "packages/database/refundos_database/models"
+refundos_tenant_context = "packages/tenant-context/refundos_tenant_context"
+refundos_policy_engine = "packages/policy-engine/refundos_policy_engine"
+refundos_shared_schemas = "packages/shared-schemas/refundos_shared_schemas"
+refundos_mcp = "services/mcp-server/refundos_mcp"
+refundos_agent = "services/agent-engine/refundos_agent"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+markers = [
+    "unit: Fast unit tests with no external service dependencies",
+    "integration: Integration tests requiring live PostgreSQL and Redis",
+    "security: Security and tenant isolation tests",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+mypy_path = "apps/api:packages/database:packages/tenant-context:packages/policy-engine:packages/shared-schemas:services/mcp-server:services/agent-engine"
+files = ["apps/api", "packages", "services"]
+python_version = "3.12"
+strict = true
+warn_return_any = true
+warn_unused_configs = true
+plugins = ["pydantic.mypy"]

@@ -1,0 +1,20 @@
+{
+  "name": "refundos",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@12.29.0",
+  "scripts": {
+    "dev": "pnpm -r --parallel dev",
+    "build": "pnpm -r build",
+    "lint": "pnpm -r lint",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r --if-present test",
+    "test:e2e": "playwright test",
+    "dev:storefront": "pnpm --filter @refundos/storefront dev",
+    "dev:admin": "pnpm --filter @refundos/admin dev",
+    "dev:support": "pnpm --filter @refundos/support dev"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0"
+  }
+}
