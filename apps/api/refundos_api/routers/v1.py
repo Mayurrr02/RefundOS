@@ -48,6 +48,7 @@ class ApiStatusResponse(BaseModel):
     version: str
     environment: str
     api_version: str = "v1"
+    payment_provider: str
 
 
 @router.get(
@@ -63,4 +64,5 @@ async def api_status(
         service=settings.app_name,
         version=settings.app_version,
         environment=settings.environment,
+        payment_provider=settings.payment_provider,
     )

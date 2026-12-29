@@ -190,7 +190,7 @@ export function OrderRefundPanel({
             Returns &amp; Refund Eligibility
           </h2>
           <p className="mt-1 text-xs text-slate-500">
-            Deterministic policy eligibility preview for this order.
+            Check the available amount and how your request will be reviewed.
           </p>
         </div>
         {eligibility ? (
@@ -202,7 +202,7 @@ export function OrderRefundPanel({
             }`}
           >
             {eligibility.eligible ? "Eligible" : "Ineligible"} ·{" "}
-            {eligibility.outcome}
+            {eligibility.outcome.replaceAll("_", " ")}
           </span>
         ) : null}
       </div>
@@ -250,7 +250,7 @@ export function OrderRefundPanel({
               <span className="font-medium text-slate-800">
                 {eligibility.requires_human_approval
                   ? "Human approval required"
-                  : "Policy-eligible for automated processing"}
+                  : "Automatic review"}
               </span>
             </div>
           </div>

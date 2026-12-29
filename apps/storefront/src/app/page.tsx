@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
+import { ProductIllustration } from "@/components/ProductIllustration";
 import { AuthPanel } from "@/components/AuthPanel";
 import { Container } from "@/components/Container";
 import { Header } from "@/components/Header";
@@ -91,21 +92,20 @@ export default function StorefrontHomePage() {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <Header surfaceName="Storefront" port={3000} tenantSlug={tenantSlug} />
+      <Header surfaceName="Storefront" tenantSlug={tenantSlug} />
       <main className="py-8">
         <Container className="space-y-6">
-          <section className="rounded-lg border border-slate-200 bg-white p-6 shadow-xs">
+          <section className="welcome">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Customer Commerce Surface
+                  Storefront
                 </p>
                 <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">
-                  Tenant Storefront
+                  {tenantSlug ? tenantSlug.split("-").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ") : "Find your store"}
                 </h1>
                 <p className="mt-1 text-sm text-slate-600">
-                  Select a store slug to browse its catalog, manage your cart,
-                  and place sandbox orders.
+                  Browse products, check your orders and track refunds.
                 </p>
               </div>
               <form
@@ -115,7 +115,8 @@ export default function StorefrontHomePage() {
                 <input
                   type="text"
                   required
-                  placeholder="Tenant slug (e.g. acme-store)"
+                  aria-label="Store address"
+                  placeholder="Store address, e.g. acme-store"
                   value={slugInput ?? tenantSlug}
                   onChange={(e) => setSlugInput(e.target.value)}
                   className="w-56 rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-500 focus:outline-none"
@@ -158,7 +159,7 @@ export default function StorefrontHomePage() {
 
             {!tenantSlug ? (
               <p className="mt-4 text-sm text-slate-500">
-                Enter a tenant slug above to load its public product catalog.
+                Enter the store address above to see its products.
               </p>
             ) : loadingProducts ? (
               <p className="mt-4 text-sm text-slate-500">Loading products...</p>
@@ -174,10 +175,11 @@ export default function StorefrontHomePage() {
                 {products.map((product) => (
                   <article
                     key={product.id}
-                    className="flex flex-col justify-between rounded-lg border border-slate-200 p-4"
+                    className="product-card flex flex-col justify-between rounded-lg border border-slate-200 p-4"
                   >
                     <div>
-                      <div className="flex items-start justify-between gap-2">
+                      <ProductIllustration name={product.name} />
+                      <div className="flex flex-wrap items-start justify-between gap-2">
                         <h3 className="text-sm font-semibold text-slate-900">
                           {product.name}
                         </h3>
@@ -227,7 +229,10 @@ export default function StorefrontHomePage() {
             )}
           </section>
 
-          <StatusCard apiUrl={getApiBaseUrl()} />
+          <details className="diagnostics">
+            <summary>Connection details</summary>
+            <StatusCard apiUrl={getApiBaseUrl()} />
+          </details>
         </Container>
       </main>
     </div>

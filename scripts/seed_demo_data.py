@@ -265,7 +265,7 @@ async def seed() -> None:
                     id=uuid4(),
                     tenant_id=tenant_id,
                     order_id=order.id,
-                    provider="razorpay",
+                    provider="demo",
                     provider_order_id=f"order_demo_{order_number.lower()}",
                     provider_payment_id=f"pay_demo_{order_number.lower()}",
                     amount_minor=total,

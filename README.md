@@ -15,7 +15,7 @@ RefundOS automates genuine return, cancellation, and refund requests using a con
 - **Database & Cache:** PostgreSQL (shared tables + `tenant_id` + RLS in Phase 1+), Redis
 - **Agent Orchestration (Phase 5):** LangGraph (`services/agent-engine` placeholder)
 - **MCP Tool Boundary (Phase 4):** FastMCP (`services/mcp-server` placeholder)
-- **Payments (Phase 2–3):** Provider adapter pattern (Razorpay test/sandbox mode initially)
+- **Payments (Phase 2–3):** Built-in offline simulation and Razorpay test mode
 - **Tooling & CI:** `uv`, `pnpm`, Docker / Docker Compose, Pytest, Ruff, GitHub Actions
 
 ## Repository Layout
@@ -132,6 +132,20 @@ Default local ports:
 - **Storefront:** `http://localhost:3000`
 - **Tenant Admin:** `http://localhost:3001`
 - **Support / Reviewer Portal:** `http://localhost:3002`
+
+## Free local demo
+
+Use a separate local database with the migrations applied. Set `PAYMENT_PROVIDER=demo` in your private environment, then run the following commands. This creates sample accounts with predictable passwords, so keep this dataset off public servers.
+
+```bash
+set -a && source .env && set +a
+uv run python scripts/seed_demo_data.py
+PAYMENT_PROVIDER=demo docker compose up -d --build --wait api storefront admin support
+```
+
+Open [Acme Store](http://localhost:3000/?tenant=acme-store) using the sample customer in [the local seed script](scripts/seed_demo_data.py). Place a demo order from the catalog and open its refund form. With the default policy, an eligible mouse refund completes automatically. A monitor refund goes to [Support](http://localhost:3002/). Sign in as the sample reviewer, select Acme Store and open Approvals. Confirm approval, then choose **Complete demo refund**. Refresh the customer timeline to see the payment result.
+
+The simulator never contacts a gateway, sends money or accepts external payment webhooks. It is blocked in production. Existing Razorpay attempts retain their original provider. Create new demo orders when switching modes.
 
 ## Testing & Linting
 

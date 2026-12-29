@@ -1,54 +1,48 @@
+"use client";
+
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { Container } from "./Container";
 
-interface HeaderProps {
+const pages = ["Overview", "Operations", "Products", "Orders"];
+
+export function Header({ surfaceName, tenantSlug }: {
   surfaceName: string;
-  port: number;
   tenantSlug?: string;
-}
-
-export function Header({ surfaceName, port, tenantSlug }: HeaderProps) {
+}) {
+  const pathname = usePathname();
+  const query = "";
   return (
-    <header className="border-b border-slate-200 bg-white">
-      <Container className="flex min-h-16 flex-wrap items-center justify-between gap-3 py-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-3 md:gap-6">
-          <div className="flex items-center gap-3">
-            <Link
-              href="/"
-              className="text-base font-semibold tracking-tight text-slate-900"
-            >
-              RefundOS
-            </Link>
-            <span className="text-slate-300">/</span>
-            <span className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-700">
-              {surfaceName}
-            </span>
-          </div>
-
-          <nav className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm font-medium text-slate-600">
-            <Link href="/" className="hover:text-slate-900">
-              Overview
-            </Link>
-            <Link href="/operations" className="hover:text-slate-900">
-              Operations
-            </Link>
-            <Link href="/products" className="hover:text-slate-900">
-              Products
-            </Link>
-            <Link href="/orders" className="hover:text-slate-900">
-              Orders
-            </Link>
-          </nav>
-        </div>
-
-        <div className="flex min-w-0 items-center gap-3 break-all text-xs text-slate-500">
-          {tenantSlug ? (
-            <span className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-0.5 font-mono text-slate-700">
-              {tenantSlug}
-            </span>
-          ) : null}
-          <span className="font-mono text-slate-400">:{port}</span>
-        </div>
+    <header className="site-header">
+      <Container className="shell">
+        <Link href={`/${query}`} className="brand">
+          <svg aria-hidden="true" viewBox="0 0 36 36" fill="none">
+            <rect width="36" height="36" rx="11" fill="#006e67"/>
+            <path d="m14 7-5 5 5 5m-5-5h11a7 7 0 0 1 0 14h-7" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>
+            <circle cx="10" cy="26" r="2.5" fill="#8be9ce"/>
+          </svg>
+          RefundOS <small>{surfaceName}</small>
+        </Link>
+        <nav aria-label="Main">
+          {pages.map((label, index) => {
+            const path = index === 0 ? "/" : `/${label.toLowerCase()}`;
+            const active = pathname === path || pathname.startsWith(path + "/");
+            return (
+              <Link key={path} href={path + query} aria-current={active ? "page" : undefined}>
+                {label}
+              </Link>
+            );
+          })}
+        </nav>
+        <span className="sandbox-flag">Sandbox · No real payments</span>
+        {tenantSlug && (
+          <span className="store-label">
+            <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round">
+              <path d="M3 10l2-6h14l2 6a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0ZM5 13v7h14v-7M10 20v-5h4v5"/>
+            </svg>
+            {tenantSlug}
+          </span>
+        )}
       </Container>
     </header>
   );

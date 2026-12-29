@@ -62,3 +62,14 @@ def test_compose_app_env_requires_production_secret(monkeypatch: pytest.MonkeyPa
             database_url="postgresql+asyncpg://user:pass@localhost/refundos",
             redis_url="redis://localhost:6379/0",
         )
+
+
+def test_demo_provider_rejected_in_production() -> None:
+    with pytest.raises(ValidationError, match="Simulated payments"):
+        Settings(
+            _env_file=None,  # type: ignore[call-arg]
+            environment="production",
+            database_url="postgresql+asyncpg://localhost/test",
+            redis_url="redis://localhost",
+            payment_provider="demo",
+        )

@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Container } from "@/components/Container";
 import { Header } from "@/components/Header";
+import { RefundProgress } from "@/components/RefundProgress";
 import { RefundStatusBadge } from "@/components/RefundStatusBadge";
 import { apiFetch, ApiError } from "@/lib/api";
 import {
@@ -201,7 +202,7 @@ export default function RefundDetailPage() {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <Header surfaceName="Storefront" port={3000} tenantSlug={tenantSlug} />
+      <Header surfaceName="Storefront" tenantSlug={tenantSlug} />
       <main className="py-8">
         <Container className="space-y-6">
           <div className="flex items-center justify-between">
@@ -304,7 +305,8 @@ export default function RefundDetailPage() {
                   </div>
                 </div>
 
-                <dl className="grid gap-4 text-sm sm:grid-cols-3">
+                <RefundProgress refund={refund} />
+                <dl className="grid gap-4 text-sm sm:grid-cols-2">
                   <div>
                     <dt className="text-xs uppercase tracking-wider text-slate-500">
                       Requested Amount
@@ -320,24 +322,6 @@ export default function RefundDetailPage() {
                   </div>
                   <div>
                     <dt className="text-xs uppercase tracking-wider text-slate-500">
-                      Calculated / Approved
-                    </dt>
-                    <dd className="mt-1 font-mono font-semibold text-slate-900">
-                      {refund.approved_amount_minor != null
-                        ? formatMoney(
-                            refund.approved_amount_minor,
-                            refund.currency,
-                          )
-                        : refund.latest_decision
-                          ? formatMoney(
-                              refund.latest_decision.calculated_amount_minor,
-                              refund.currency,
-                            )
-                          : "—"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-xs uppercase tracking-wider text-slate-500">
                       Reason
                     </dt>
                     <dd className="mt-1 text-slate-700">{refund.reason}</dd>
@@ -347,7 +331,7 @@ export default function RefundDetailPage() {
                 {refund.latest_decision ? (
                   <div className="rounded-md border border-slate-200 bg-slate-50 p-4 text-xs space-y-1.5">
                     <p className="font-semibold text-slate-800">
-                      Policy Assessment ({refund.latest_decision.outcome})
+                      Initial policy decision · {refund.latest_decision.outcome.replaceAll("_", " ")}
                     </p>
                     {refund.latest_decision.reasons.length > 0 ? (
                       <ul className="list-disc pl-4 text-slate-600">
@@ -362,7 +346,7 @@ export default function RefundDetailPage() {
                 {refund.latest_execution ? (
                   <div className="rounded-md border border-slate-200 bg-slate-50 p-4 text-xs space-y-1">
                     <p className="font-semibold text-slate-800">
-                      Refund Execution ({refund.latest_execution.status})
+                      Payment details
                     </p>
                     <p className="text-slate-600">
                       Amount:{" "}
@@ -473,18 +457,14 @@ export default function RefundDetailPage() {
                         No timeline events recorded yet.
                       </p>
                     ) : (
-                      <ol className="mt-3 space-y-3">
+                      <ol className="timeline mt-5">
                         {timeline.events.map((ev, idx) => (
                           <li
                             key={`${ev.timestamp}-${idx}`}
-                            className="flex items-start justify-between gap-4 rounded-md border border-slate-200 bg-slate-50 p-3 text-xs"
                           >
                             <div>
                               <p className="font-medium text-slate-900">
-                                {ev.summary}
-                              </p>
-                              <p className="mt-0.5 font-mono text-slate-500">
-                                {ev.event_type}
+                                {ev.summary.replaceAll("_", " ")}
                               </p>
                             </div>
                             <time className="shrink-0 text-slate-500">

@@ -90,6 +90,27 @@ export default function ApprovalCaseDetailPage() {
     }
   };
 
+  const completeDemoRefund = async () => {
+    if (!token || submitting || detail?.payment?.provider !== "demo") return;
+    setSubmitting(true);
+    setActionError(null);
+    setActionMessage(null);
+    try {
+      const result = await apiFetch<{ status: string }>(
+        `/api/v1/refund-requests/${encodeURIComponent(requestId)}/execute`,
+        { method: "POST", token },
+      );
+      setActionMessage(result.status === "succeeded"
+        ? "Demo refund completed. No money was transferred."
+        : `Demo refund status: ${result.status.replaceAll("_", " ")}`);
+      await loadDetail();
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : "Unable to complete the demo refund.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleReject = async () => {
     if (!token || submitting) return;
     const trimmed = note.trim();
@@ -131,7 +152,6 @@ export default function ApprovalCaseDetailPage() {
     <div className="min-h-screen bg-slate-50">
       <Header
         surfaceName="Support"
-        port={3002}
         tenantSlug={currentTenant?.slug}
       />
       <main className="py-8">
@@ -215,7 +235,7 @@ export default function ApprovalCaseDetailPage() {
                 <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
                   <div>
                     <p className="font-mono text-sm font-semibold text-slate-900">
-                      Refund {req.id}
+                      Refund {req.id.slice(0, 8)}…
                     </p>
                     <p className="mt-1 text-xs text-slate-500">
                       Submitted {new Date(req.created_at).toLocaleString()} ·
@@ -227,7 +247,7 @@ export default function ApprovalCaseDetailPage() {
                   </span>
                 </div>
 
-                <div className="grid gap-6 md:grid-cols-2">
+                <div className="case-summary grid gap-6 md:grid-cols-2">
                   <div className="space-y-2 text-xs">
                     <h2 className="text-sm font-semibold text-slate-900">
                       Customer &amp; Prior Refund History
@@ -305,7 +325,7 @@ export default function ApprovalCaseDetailPage() {
                   <div className="rounded-md border border-slate-200 bg-slate-50 p-4 text-xs space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-semibold text-slate-900">
-                        Deterministic Policy Decision:{" "}
+                        Initial policy decision:{" "}
                         {req.latest_decision.outcome}
                       </span>
                       <span className="font-mono text-slate-600">
@@ -342,7 +362,7 @@ export default function ApprovalCaseDetailPage() {
                 {req.approval ? (
                   <div className="rounded-md border border-slate-200 bg-slate-50 p-4 text-xs space-y-1">
                     <p className="font-semibold text-slate-900">
-                      Reviewer Decision: {req.approval.decision}
+                      Reviewer decision · {req.approval.decision}
                     </p>
                     <p className="text-slate-600">
                       Reviewer User:{" "}
@@ -352,6 +372,16 @@ export default function ApprovalCaseDetailPage() {
                       · Decided{" "}
                       {new Date(req.approval.decided_at).toLocaleString()}
                     </p>
+                    {req.status === "approved" && detail.payment?.provider === "demo" && (
+                      <button
+                        type="button"
+                        className="mt-3 bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-50"
+                        disabled={submitting}
+                        onClick={() => void completeDemoRefund()}
+                      >
+                        {submitting ? "Processing…" : "Complete demo refund"}
+                      </button>
+                    )}
                     {req.approval.note ? (
                       <p className="text-slate-700">Note: {req.approval.note}</p>
                     ) : null}

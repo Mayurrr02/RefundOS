@@ -41,21 +41,19 @@ export default function SupportHomePage() {
     <div className="min-h-screen bg-slate-50">
       <Header
         surfaceName="Support"
-        port={3002}
         tenantSlug={currentTenant?.slug}
       />
       <main className="py-8">
         <Container className="space-y-6">
-          <section className="rounded-lg border border-slate-200 bg-white p-6 shadow-xs">
+          <section className="welcome">
             <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Human Reviewer Portal
+              Support
             </p>
             <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">
-              RefundOS Support
+              Refund review
             </h1>
             <p className="mt-1 text-sm text-slate-600">
-              Read-only order and payment visibility for authorized tenant
-              reviewers (`refund_reviewer`, `admin`, `owner`).
+              Check order details and decide which refund requests to approve.
             </p>
           </section>
 
@@ -70,12 +68,12 @@ export default function SupportHomePage() {
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <h2 className="text-sm font-semibold text-slate-900">
-                    Tenant Scope Selection
+                    Your stores
                   </h2>
                   <p className="mt-1 text-xs text-slate-500">
                     {currentTenant
                       ? `Active: ${currentTenant.name} (${currentTenant.slug})`
-                      : "Select a tenant below to issue a tenant-scoped JWT."}
+                      : "Choose a store to continue."}
                   </p>
                 </div>
                 {currentTenant ? (
@@ -142,7 +140,10 @@ export default function SupportHomePage() {
             </section>
           ) : null}
 
-          <StatusCard apiUrl={getApiBaseUrl()} />
+          <details className="diagnostics">
+            <summary>Connection details</summary>
+            <StatusCard apiUrl={getApiBaseUrl()} />
+          </details>
         </Container>
       </main>
     </div>

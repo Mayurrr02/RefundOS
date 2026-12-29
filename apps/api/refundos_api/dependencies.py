@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from refundos_api.config import Settings
 from refundos_api.payments import PaymentProviderAdapter, RazorpayTestAdapter
+from refundos_api.payments.demo import DemoPaymentAdapter
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -37,6 +38,8 @@ def get_payment_adapter(
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> PaymentProviderAdapter:
     """Provide the configured test-mode payment provider adapter."""
+    if settings.payment_provider == "demo":
+        return DemoPaymentAdapter()
     key_secret = (
         settings.razorpay_key_secret.get_secret_value() if settings.razorpay_key_secret else ""
     )

@@ -52,7 +52,7 @@ export default function OrdersPage() {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <Header surfaceName="Storefront" port={3000} tenantSlug={tenantSlug} />
+      <Header surfaceName="Storefront" tenantSlug={tenantSlug} />
       <main className="py-8">
         <Container className="space-y-6">
           <div className="flex items-center justify-between">

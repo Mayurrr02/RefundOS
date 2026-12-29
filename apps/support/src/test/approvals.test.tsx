@@ -4,6 +4,7 @@ import ApprovalCaseDetailPage from "@/app/approvals/[requestId]/page";
 import ApprovalsQueuePage from "@/app/approvals/page";
 
 vi.mock("next/navigation", () => ({
+  usePathname: () => "/approvals",
   useParams: () => ({ requestId: "66666666-6666-6666-6666-666666666666" }),
 }));
 

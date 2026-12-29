@@ -47,7 +47,6 @@ export default function AdminOrdersPage() {
     <div className="min-h-screen bg-slate-50">
       <Header
         surfaceName="Admin"
-        port={3001}
         tenantSlug={currentTenant?.slug}
       />
       <main className="py-8">

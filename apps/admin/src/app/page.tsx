@@ -69,21 +69,19 @@ export default function AdminHomePage() {
     <div className="min-h-screen bg-slate-50">
       <Header
         surfaceName="Admin"
-        port={3001}
         tenantSlug={currentTenant?.slug}
       />
       <main className="py-8">
         <Container className="space-y-6">
-          <section className="rounded-lg border border-slate-200 bg-white p-6 shadow-xs">
+          <section className="welcome">
             <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Tenant Administration Console
+              Administration
             </p>
             <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">
-              RefundOS Admin
+              Store management
             </h1>
             <p className="mt-1 text-sm text-slate-600">
-              Manage your tenant workspace, product catalog, inventory, and
-              tenant-scoped orders.
+              Manage inventory, orders and refund activity across your stores.
             </p>
           </section>
 
@@ -104,7 +102,7 @@ export default function AdminHomePage() {
                     <p className="mt-1 text-xs text-slate-500">
                       {currentTenant
                         ? `Active: ${currentTenant.name} (${currentTenant.slug})`
-                        : "Select a tenant below to issue a tenant-scoped JWT."}
+                        : "Choose a store to continue."}
                     </p>
                   </div>
                   {currentTenant ? (
@@ -212,7 +210,10 @@ export default function AdminHomePage() {
             </>
           ) : null}
 
-          <StatusCard apiUrl={getApiBaseUrl()} />
+          <details className="diagnostics">
+            <summary>Connection details</summary>
+            <StatusCard apiUrl={getApiBaseUrl()} />
+          </details>
         </Container>
       </main>
     </div>

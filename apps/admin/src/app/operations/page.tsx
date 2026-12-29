@@ -144,7 +144,6 @@ export default function AdminOperationsPage() {
     <div className="min-h-screen bg-slate-50">
       <Header
         surfaceName="Admin"
-        port={3001}
         tenantSlug={currentTenant?.slug}
       />
       <main className="py-8">
@@ -222,7 +221,7 @@ export default function AdminOperationsPage() {
             </section>
           ) : analytics ? (
             <>
-              <section className="grid gap-4 sm:grid-cols-4">
+              <section className="metrics grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-xs">
                   <p className="text-xs font-medium uppercase text-slate-500">
                     Total Requests

@@ -534,6 +534,8 @@ async def checkout(
                 replayed=False,
             )
 
+        # Only the offline provider can capture at checkout. Razorpay requires a webhook.
+        simulated = payment_adapter.provider_name == "demo"
         # Payment order initiated cleanly -> reserve stock and convert cart
         for product, qty, _ in order_items_data:
             product.stock_quantity -= qty
@@ -544,7 +546,7 @@ async def checkout(
             tenant_id=tenant_id,
             customer_id=customer.id,
             order_number=order_number,
-            status=OrderStatus.PENDING_PAYMENT.value,
+            status=OrderStatus.PAID.value if simulated else OrderStatus.PENDING_PAYMENT.value,
             subtotal_minor=subtotal_minor,
             tax_minor=tax_minor,
             shipping_minor=shipping_minor,
@@ -576,6 +578,7 @@ async def checkout(
             order_id=order_id,
             provider=payment_result.provider,
             provider_order_id=payment_result.provider_order_id,
+            provider_payment_id=payment_result.provider_payment_id if simulated else None,
             amount_minor=payment_result.amount_minor,
             currency=payment_result.currency,
             status=payment_result.status.value,

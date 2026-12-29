@@ -33,6 +33,7 @@ class PaymentOrderResult:
     amount_minor: int
     currency: str
     provider_created_at: datetime | None = None
+    provider_payment_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -25,7 +25,7 @@ This document describes the environment configuration, dependencies, database mi
 | `DATABASE_MIGRATION_URL` | Alembic migration URL (`refundos`) | Used **only** during migration jobs, never by runtime API pods |
 | `REDIS_URL` | Redis connection URL | Use TLS/auth in managed environments |
 | `NEXT_PUBLIC_API_URL` | Public FastAPI URL for Next.js apps | Set at build/runtime to the public API HTTPS origin |
-| `PAYMENT_PROVIDER`, `RAZORPAY_*` | Payment adapter config | Local/dev uses `rzp_test_*` only (`rzp_live_*` is rejected by `Settings` and `RazorpayTestAdapter` in test mode) |
+| `PAYMENT_PROVIDER`, `RAZORPAY_*` | Payment adapter config | Use `PAYMENT_PROVIDER=demo` for isolated simulation outside production or `razorpay` for test keys only (`rzp_live_*` is rejected by `Settings` and `RazorpayTestAdapter` in test mode) |
 
 ---
 
@@ -87,3 +87,11 @@ docker compose up -d api storefront admin support
 - **Never** expose `AUTH_TOKEN_SECRET`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, or `RefundAuthorization` tokens in logs, API responses, or frontend bundles.
 - **Reconciliation incidents:** If a payment provider timeout occurs, `RefundExecution` enters `reconciliation_required` (`reconciliation_status = 'pending'`). Use `POST /api/v1/operations/reconcile` (never blind duplicate refund creation) to reconcile with the provider.
 - **Monitoring & Alerting:** Scrape `GET /metrics` and poll `GET /api/v1/operations/observability` for alert conditions (reconciliation backlog, elevated API error rates, notification dead-letter queue).
+
+## Personal demo hosting plan
+
+Use one [Render web service](https://render.com/docs/free) for the FastAPI Dockerfile at the repository root, with [Neon PostgreSQL](https://neon.com/docs/get-started/built-to-scale) and [Upstash Redis](https://upstash.com/pricing/redis). Verify role creation, RLS isolation and Redis script support on the selected plans before opening access. Use a separate migration job with the owner credentials. Set the API environment to staging, disable debug, generate unique secrets and use the demo payment provider. Do not publish seeded credentials or reuse the local database.
+
+Import the same repository as three [Vercel projects](https://vercel.com/docs/monorepos/monorepo-faq) with roots `apps/storefront`, `apps/admin` and `apps/support`. Include files outside each root so `packages/ui/theme.css` is available. Set `NEXT_PUBLIC_API_URL` to the API HTTPS origin before building each project. Configure `CORS_ORIGINS` on the API for the three exact frontend origins. [Vercel Hobby](https://vercel.com/pricing) is for personal, noncommercial use.
+
+The core web flows share one API. Additional agent and MCP processes are optional for those flows. Schedule outbox dispatch and reconciliation separately if unattended processing is needed. Free Render services sleep when idle. Test cold starts and the complete workflow before relying on the demo.

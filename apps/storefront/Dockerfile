@@ -11,6 +11,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/storefront/package.json ./apps/storefront/
 RUN pnpm install --frozen-lockfile --filter @refundos/storefront...
 
+COPY packages/ui ./packages/ui
 COPY apps/storefront ./apps/storefront
 
 ARG NEXT_PUBLIC_API_URL=http://localhost:8000

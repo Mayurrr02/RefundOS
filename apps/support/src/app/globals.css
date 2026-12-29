@@ -1,1 +1,5 @@
 @import "tailwindcss";
+@import "../../../../packages/ui/theme.css";
+.case-summary > div { background:#f5f8fb; border:1px solid #e0e9f0; border-radius:14px; padding:1.25rem; line-height:1.65; }
+.case-summary > div:first-child { background:#f1faf8; border-color:#d2ebe5; }
+.case-summary h2 { margin-bottom:1rem; }

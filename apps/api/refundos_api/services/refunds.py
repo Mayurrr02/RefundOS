@@ -820,6 +820,13 @@ async def execute_authorized_refund(
             status_code=status.HTTP_409_CONFLICT,
         )
 
+    if payment.provider != payment_adapter.provider_name:
+        raise AppError(
+            code="payment_provider_mismatch",
+            message="The original payment provider is not active",
+            status_code=status.HTTP_409_CONFLICT,
+        )
+
     if (
         auth.currency != payment.currency
         or auth.currency != req.currency
@@ -977,6 +984,7 @@ async def reconcile_pending_refund_executions(
                 select(RefundExecution)
                 .where(
                     RefundExecution.tenant_id == tenant_id,
+                    RefundExecution.provider == payment_adapter.provider_name,
                     RefundExecution.reconciliation_status == ReconciliationStatus.PENDING.value,
                     RefundExecution.status.in_(
                         (

@@ -66,7 +66,7 @@ export default function OrderDetailPage() {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <Header surfaceName="Storefront" port={3000} tenantSlug={tenantSlug} />
+      <Header surfaceName="Storefront" tenantSlug={tenantSlug} />
       <main className="py-8">
         <Container className="space-y-6">
           <div className="flex items-center justify-between">
@@ -81,12 +81,13 @@ export default function OrderDetailPage() {
             </Link>
           </div>
 
-          {fromCheckout ? (
-            <section className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs leading-5 text-amber-900">
-              <strong className="font-semibold">Payment Result Notice:</strong>{" "}
-              Order checkout has been submitted. Payment confirmation is
-              authoritative only after backend verification and payment provider
-              webhook confirmation, not from a browser redirect.
+          {order?.payment_attempts.some((attempt) => attempt.provider === "demo") ? (
+            <section className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
+              Demo order · Payment and refunds are simulated. No money moves.
+            </section>
+          ) : fromCheckout ? (
+            <section className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+              Check the payment status below for the latest confirmation from the provider.
             </section>
           ) : null}
 

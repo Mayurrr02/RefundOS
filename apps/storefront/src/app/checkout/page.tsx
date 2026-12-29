@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Container } from "@/components/Container";
 import { Header } from "@/components/Header";
 import { apiFetch, ApiError } from "@/lib/api";
@@ -13,7 +13,7 @@ export default function CheckoutPage() {
   const router = useRouter();
   const { token, tenantSlug } = useStorefrontSession();
 
-  const [idempotencyKey, setIdempotencyKey] = useState(() =>
+  const [idempotencyKey] = useState(() =>
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
       ? crypto.randomUUID()
       : `chk-${Date.now()}-key`,
@@ -25,13 +25,25 @@ export default function CheckoutPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [provider, setProvider] = useState("");
+  const demo = provider === "demo";
+  useEffect(() => {
+    const controller = new AbortController();
+    apiFetch<{ payment_provider: string }>("/api/v1/status", { signal: controller.signal })
+      .then((data) => setProvider(data.payment_provider))
+      .catch(() => {
+        if (!controller.signal.aborted) setError("Could not verify payment mode. Refresh to retry.");
+      });
+    return () => controller.abort();
+  }, []);
+
   const handleCheckout = async (e: FormEvent) => {
     e.preventDefault();
-    if (!tenantSlug || !token) return;
+    if (!tenantSlug || !token || !provider || submitting) return;
     setSubmitting(true);
     setError(null);
 
-    const address = {
+    const address = demo ? { demo: true } : {
       line1: line1.trim(),
       city: city.trim(),
       postal_code: postalCode.trim(),
@@ -67,7 +79,7 @@ export default function CheckoutPage() {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <Header surfaceName="Storefront" port={3000} tenantSlug={tenantSlug} />
+      <Header surfaceName="Storefront" tenantSlug={tenantSlug} />
       <main className="py-8">
         <Container className="space-y-6">
           <div className="flex items-center justify-between">
@@ -91,37 +103,12 @@ export default function CheckoutPage() {
                 onSubmit={(e) => void handleCheckout(e)}
                 className="space-y-5"
               >
-                <div>
-                  <label className="block text-xs font-medium uppercase tracking-wider text-slate-500">
-                    Idempotency Key
-                  </label>
-                  <div className="mt-1 flex gap-2">
-                    <input
-                      type="text"
-                      required
-                      minLength={8}
-                      maxLength={128}
-                      value={idempotencyKey}
-                      onChange={(e) => setIdempotencyKey(e.target.value)}
-                      className="w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-xs text-slate-800"
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setIdempotencyKey(
-                          typeof crypto !== "undefined" &&
-                            typeof crypto.randomUUID === "function"
-                            ? crypto.randomUUID()
-                            : `chk-${Date.now()}-key`,
-                        )
-                      }
-                      className="shrink-0 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                    >
-                      Regenerate
-                    </button>
+                {demo ? (
+                  <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-5 text-sm text-emerald-900">
+                    <h2>Simulated checkout</h2>
+                    <p className="mt-2">Use a sample payment to test a complete purchase and refund. No charge or shipment will occur.</p>
                   </div>
-                </div>
-
+                ) : provider ? (
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div className="sm:col-span-2">
                     <label className="block text-xs font-medium uppercase tracking-wider text-slate-500">
@@ -177,11 +164,7 @@ export default function CheckoutPage() {
                   </div>
                 </div>
 
-                <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
-                  Totals, tax (18%), and shipping are calculated authoritatively
-                  by the backend. Payment confirmation is finalized only via
-                  backend/webhook verification.
-                </div>
+                ) : !error ? <p>Checking payment mode…</p> : null}
 
                 {error ? (
                   <p className="text-xs font-medium text-red-600">{error}</p>
@@ -189,10 +172,10 @@ export default function CheckoutPage() {
 
                 <button
                   type="submit"
-                  disabled={submitting}
+                  disabled={submitting || !provider}
                   className="rounded-md bg-slate-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
                 >
-                  {submitting ? "Placing Order..." : "Place Order & Initiate Payment"}
+                  {submitting ? "Placing order…" : demo ? "Place demo order" : "Start sandbox payment"}
                 </button>
               </form>
             )}

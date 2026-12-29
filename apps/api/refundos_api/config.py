@@ -67,7 +67,14 @@ class Settings(BaseSettings):
             raise ValueError("SMTP_HOST requires SMTP_USERNAME, SMTP_PASSWORD and SMTP_FROM")
         return self
 
-    payment_provider: str = Field(default="razorpay")
+    payment_provider: Literal["razorpay", "demo"] = "razorpay"
+
+    @model_validator(mode="after")
+    def guard_demo_provider(self) -> "Settings":
+        if self.payment_provider == "demo" and self.environment == "production":
+            raise ValueError("Simulated payments are not allowed in production")
+        return self
+
     razorpay_key_id: str = Field(default="")
     razorpay_key_secret: SecretStr | None = Field(default=None)
     razorpay_webhook_secret: SecretStr | None = Field(default=None)
