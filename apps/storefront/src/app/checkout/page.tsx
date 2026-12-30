@@ -6,6 +6,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Container } from "@/components/Container";
 import { Header } from "@/components/Header";
 import { apiFetch, ApiError } from "@/lib/api";
+import { pay, payableAttempt, type PaymentMode } from "@/lib/razorpay";
 import type { CheckoutResponse } from "@/lib/types";
 import { useStorefrontSession } from "@/lib/useStorefrontSession";
 
@@ -25,12 +26,20 @@ export default function CheckoutPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [provider, setProvider] = useState("");
+  const [mode, setMode] = useState<PaymentMode>();
+  const provider = mode?.payment_provider;
   const demo = provider === "demo";
   useEffect(() => {
     const controller = new AbortController();
-    apiFetch<{ payment_provider: string }>("/api/v1/status", { signal: controller.signal })
-      .then((data) => setProvider(data.payment_provider))
+    apiFetch<PaymentMode>("/api/v1/status", { signal: controller.signal })
+      .then((data) => {
+        if (data.payment_provider === "demo" ||
+            (data.payment_provider === "razorpay" && data.razorpay_key_id?.startsWith("rzp_test_"))) {
+          setMode(data);
+        } else {
+          setError("Sandbox payments are unavailable. No order has been placed.");
+        }
+      })
       .catch(() => {
         if (!controller.signal.aborted) setError("Could not verify payment mode. Refresh to retry.");
       });
@@ -39,7 +48,7 @@ export default function CheckoutPage() {
 
   const handleCheckout = async (e: FormEvent) => {
     e.preventDefault();
-    if (!tenantSlug || !token || !provider || submitting) return;
+    if (!tenantSlug || !token || !mode || !provider || submitting) return;
     setSubmitting(true);
     setError(null);
 
@@ -63,12 +72,15 @@ export default function CheckoutPage() {
           }),
         },
       );
-      router.push(
-        `/orders/${res.order.id}?tenant=${encodeURIComponent(tenantSlug)}&checkout=1`,
+      const outcome = !demo && payableAttempt(res.order)
+        ? await pay(res.order, mode, tenantSlug, token)
+        : "1";
+      router.replace(
+        `/orders/${res.order.id}?tenant=${encodeURIComponent(tenantSlug)}&checkout=${outcome}`,
       );
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Checkout failed");
-    } finally {
+
       setSubmitting(false);
     }
   };

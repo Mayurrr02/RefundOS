@@ -3,7 +3,7 @@
 import json
 import logging
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, Request, status
@@ -22,48 +22,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from refundos_api.dependencies import get_db_session, get_payment_adapter
 from refundos_api.errors import AppError
-from refundos_api.payments import PaymentProviderAdapter, normalize_razorpay_status
+from refundos_api.payments import PaymentProviderAdapter
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/webhooks/payments", tags=["webhooks"])
-
-
-def _extract_razorpay_fields(
-    payload: dict[str, Any],
-    header_event_id: str | None,
-) -> tuple[str, str, str | None, str | None, str | None, str | None]:
-    """Extract (event_id, event_type, order_id, payment_id, status, error_description)."""
-    event_type = str(payload.get("event", "unknown"))
-    payment_entity = (
-        payload.get("payload", {}).get("payment", {}).get("entity", {})
-        if isinstance(payload.get("payload"), dict)
-        else {}
-    )
-    order_entity = (
-        payload.get("payload", {}).get("order", {}).get("entity", {})
-        if isinstance(payload.get("payload"), dict)
-        else {}
-    )
-
-    provider_payment_id = payment_entity.get("id")
-    provider_order_id = payment_entity.get("order_id") or order_entity.get("id")
-    provider_status = payment_entity.get("status") or order_entity.get("status")
-    error_description = payment_entity.get("error_description")
-
-    event_id = (
-        (header_event_id or "").strip()
-        or str(payload.get("id") or "").strip()
-        or f"{event_type}:{provider_payment_id or provider_order_id or 'unknown'}"
-    )
-    return (
-        event_id,
-        event_type,
-        str(provider_order_id) if provider_order_id else None,
-        str(provider_payment_id) if provider_payment_id else None,
-        str(provider_status) if provider_status else None,
-        str(error_description) if error_description else None,
-    )
 
 
 @router.post(
@@ -98,14 +61,29 @@ async def razorpay_webhook(
             status_code=status.HTTP_400_BAD_REQUEST,
         ) from exc
 
-    (
-        event_id,
-        event_type,
-        provider_order_id,
-        provider_payment_id,
-        provider_status,
-        error_description,
-    ) = _extract_razorpay_fields(payload, x_razorpay_event_id)
+    try:
+        event_type = payload["event"]
+        entity = payload["payload"]["payment"]["entity"]
+        provider_order_id = entity["order_id"]
+        provider_payment_id = entity["id"]
+        provider_status = entity["status"]
+        if not all(
+            isinstance(v, str) and v
+            for v in (event_type, provider_order_id, provider_payment_id, provider_status)
+        ):
+            return {"status": "ignored"}
+    except (KeyError, TypeError):
+        return {"status": "ignored"}
+
+    event_id = (
+        (x_razorpay_event_id or "").strip()
+        or str(payload.get("id") or "").strip()
+        or f"{event_type}:{provider_payment_id}"
+    )
+    if event_type not in ("payment.captured", "payment.authorized", "payment.failed") or (
+        event_type != f"payment.{provider_status}"
+    ):
+        return {"status": "ignored", "event_id": event_id}
 
     async with session.begin():
         target = (
@@ -184,27 +162,37 @@ async def razorpay_webhook(
             )
         ).scalar_one()
 
-        if provider_payment_id and attempt.provider_payment_id is None:
-            attempt.provider_payment_id = provider_payment_id
-
-        normalized_status = normalize_razorpay_status(provider_status or event_type)
-        if event_type == "payment.captured" or normalized_status == PaymentAttemptStatus.CAPTURED:
-            attempt.status = PaymentAttemptStatus.CAPTURED.value
-            attempt.provider_captured_at = attempt.provider_captured_at or datetime.now(UTC)
-            if can_transition_order(order.status, OrderStatus.PAID.value):
-                order.status = OrderStatus.PAID.value
-        elif (
-            event_type == "payment.authorized"
-            or normalized_status == PaymentAttemptStatus.AUTHORIZED
+        if provider_order_id != attempt.provider_order_id or (
+            event_type == "payment.captured"
+            and (
+                entity.get("amount") != attempt.amount_minor
+                or entity.get("currency") != attempt.currency
+                or attempt.amount_minor != order.total_minor
+                or attempt.currency != order.currency
+                or entity.get("captured") is False
+            )
         ):
-            if attempt.status != PaymentAttemptStatus.CAPTURED.value:
+            raise AppError(code="payment_mismatch", message="Payment mismatch", status_code=400)
+
+        # A failed payment can be followed by a different payment on the same order.
+        # Refunds must always reference the captured ID, regardless of delivery order.
+        if attempt.status != PaymentAttemptStatus.CAPTURED.value:
+            if event_type == "payment.captured":
+                attempt.provider_payment_id = provider_payment_id
+                attempt.status = PaymentAttemptStatus.CAPTURED.value
+                attempt.failure_reason = None
+                attempt.provider_captured_at = datetime.now(UTC)
+                if can_transition_order(order.status, OrderStatus.PAID.value):
+                    order.status = OrderStatus.PAID.value
+            elif event_type == "payment.authorized":
+                attempt.provider_payment_id = provider_payment_id
                 attempt.status = PaymentAttemptStatus.AUTHORIZED.value
-        elif event_type == "payment.failed" or normalized_status == PaymentAttemptStatus.FAILED:
-            if attempt.status != PaymentAttemptStatus.CAPTURED.value:
+            elif attempt.provider_payment_id in (None, provider_payment_id):
+                attempt.provider_payment_id = provider_payment_id
                 attempt.status = PaymentAttemptStatus.FAILED.value
-                attempt.failure_reason = error_description or attempt.failure_reason
-            if can_transition_order(order.status, OrderStatus.PAYMENT_FAILED.value):
-                order.status = OrderStatus.PAYMENT_FAILED.value
+                attempt.failure_reason = entity.get("error_description")
+                if can_transition_order(order.status, OrderStatus.PAYMENT_FAILED.value):
+                    order.status = OrderStatus.PAYMENT_FAILED.value
 
         session.add(
             AuditLog(

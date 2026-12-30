@@ -214,6 +214,8 @@ async def test_phase7_notifications_analytics_reconcile_and_observability() -> N
                             "id": f"pay_p7_{suffix}",
                             "order_id": chk["payment"]["provider_order_id"],
                             "status": "captured",
+                            "amount": chk["order"]["total_minor"],
+                            "currency": "INR",
                         }
                     }
                 },

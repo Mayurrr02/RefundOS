@@ -49,6 +49,7 @@ class ApiStatusResponse(BaseModel):
     environment: str
     api_version: str = "v1"
     payment_provider: str
+    razorpay_key_id: str | None
 
 
 @router.get(
@@ -65,4 +66,5 @@ async def api_status(
         version=settings.app_version,
         environment=settings.environment,
         payment_provider=settings.payment_provider,
+        razorpay_key_id=settings.checkout_key_id,
     )

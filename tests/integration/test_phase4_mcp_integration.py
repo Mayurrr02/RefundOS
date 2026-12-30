@@ -235,6 +235,8 @@ async def test_mcp_end_to_end_customer_and_reviewer_tools() -> None:
                             "id": f"pay_mcp_{suffix}",
                             "order_id": chk["payment"]["provider_order_id"],
                             "status": "captured",
+                            "amount": chk["order"]["total_minor"],
+                            "currency": "INR",
                         }
                     }
                 },

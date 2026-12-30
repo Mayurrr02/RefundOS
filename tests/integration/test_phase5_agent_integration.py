@@ -232,6 +232,8 @@ async def test_langgraph_end_to_end_auto_refund_and_interrupt_resume() -> None:
                                 "id": f"pay_{key}",
                                 "order_id": chk["payment"]["provider_order_id"],
                                 "status": "captured",
+                                "amount": chk["order"]["total_minor"],
+                                "currency": "INR",
                             }
                         }
                     },

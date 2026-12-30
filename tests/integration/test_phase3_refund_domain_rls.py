@@ -129,6 +129,7 @@ def _capture_order_via_webhook(
     *,
     webhook_secret: str,
     provider_order_id: str,
+    amount: int,
     suffix: str,
 ) -> None:
     payload = json.dumps(
@@ -140,6 +141,8 @@ def _capture_order_via_webhook(
                         "id": f"pay_rzp_{suffix}",
                         "order_id": provider_order_id,
                         "status": "captured",
+                        "amount": amount,
+                        "currency": "INR",
                     }
                 }
             },
@@ -280,6 +283,7 @@ async def test_phase3_auto_approve_human_approval_reject_and_timeout_reconciliat
             client,
             webhook_secret=webhook_secret,
             provider_order_id=chk1["payment"]["provider_order_id"],
+            amount=chk1["order"]["total_minor"],
             suffix=f"1-{suffix}",
         )
 
@@ -316,6 +320,7 @@ async def test_phase3_auto_approve_human_approval_reject_and_timeout_reconciliat
             client,
             webhook_secret=webhook_secret,
             provider_order_id=chk2["payment"]["provider_order_id"],
+            amount=chk2["order"]["total_minor"],
             suffix=f"2-{suffix}",
         )
 
@@ -385,6 +390,7 @@ async def test_phase3_auto_approve_human_approval_reject_and_timeout_reconciliat
             client,
             webhook_secret=webhook_secret,
             provider_order_id=chk3["payment"]["provider_order_id"],
+            amount=chk3["order"]["total_minor"],
             suffix=f"3-{suffix}",
         )
         ref3 = client.post(
@@ -426,6 +432,7 @@ async def test_phase3_auto_approve_human_approval_reject_and_timeout_reconciliat
             client,
             webhook_secret=webhook_secret,
             provider_order_id=chk4["payment"]["provider_order_id"],
+            amount=chk4["order"]["total_minor"],
             suffix=f"4-{suffix}",
         )
         adapter.timeout_next_refund = True

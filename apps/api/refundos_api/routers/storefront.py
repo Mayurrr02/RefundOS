@@ -1,9 +1,12 @@
 """Tenant-scoped storefront catalog, cart, checkout, and customer order endpoints."""
 
+import hashlib
+import hmac
 from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, status
+from pydantic import BaseModel, Field
 from refundos_database import (
     Cart,
     CartItem,
@@ -31,7 +34,8 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from refundos_api.auth import get_current_user
-from refundos_api.dependencies import get_db_session, get_payment_adapter
+from refundos_api.config import Settings
+from refundos_api.dependencies import get_app_settings, get_db_session, get_payment_adapter
 from refundos_api.errors import AppError
 from refundos_api.payments import PaymentProviderAdapter, PaymentProviderError
 from refundos_api.routers.commerce_helpers import (
@@ -646,3 +650,63 @@ async def get_customer_order(
                 status_code=status.HTTP_404_NOT_FOUND,
             )
         return await load_order_response(session, order)
+
+
+class RazorpayCheckoutResult(BaseModel):
+    razorpay_order_id: str = Field(pattern=r"^order_[a-zA-Z0-9_]+$", max_length=128)
+    razorpay_payment_id: str = Field(pattern=r"^pay_[a-zA-Z0-9_]+$", max_length=128)
+    razorpay_signature: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+@router.post("/orders/{order_id}/verify-payment")
+async def verify_checkout_payment(
+    tenant_slug: str,
+    order_id: UUID,
+    payload: RazorpayCheckoutResult,
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> dict[str, bool]:
+    """Authenticate the Checkout response. Only the webhook confirms capture."""
+    if not settings.checkout_key_id or not settings.razorpay_key_secret:
+        raise AppError(code="payment_unavailable", message="Checkout unavailable", status_code=503)
+
+    async with session.begin():
+        tenant_id = await _resolve_active_tenant_id(session, tenant_slug)
+        await set_tenant_rls_context(session, tenant_id)
+        attempt = (
+            await session.execute(
+                select(PaymentAttempt)
+                .join(Order, Order.id == PaymentAttempt.order_id)
+                .join(Customer, Customer.id == Order.customer_id)
+                .where(
+                    Customer.user_id == user.id,
+                    Customer.tenant_id == tenant_id,
+                    Order.tenant_id == tenant_id,
+                    Order.id == order_id,
+                    PaymentAttempt.tenant_id == tenant_id,
+                    PaymentAttempt.provider == "razorpay",
+                    PaymentAttempt.provider_order_id == payload.razorpay_order_id,
+                )
+                .with_for_update(of=PaymentAttempt)
+            )
+        ).scalar_one_or_none()
+        if attempt is None or not attempt.provider_order_id:
+            raise AppError(code="payment_not_found", message="Payment not found", status_code=404)
+
+        expected = hmac.new(
+            settings.razorpay_key_secret.get_secret_value().encode(),
+            f"{attempt.provider_order_id}|{payload.razorpay_payment_id}".encode(),
+            hashlib.sha256,
+        ).hexdigest()
+        if not hmac.compare_digest(expected, payload.razorpay_signature):
+            raise AppError(
+                code="invalid_checkout_signature",
+                message="Invalid payment signature",
+                status_code=400,
+            )
+        if attempt.provider_payment_id not in (None, payload.razorpay_payment_id):
+            raise AppError(code="payment_conflict", message="Payment ID mismatch", status_code=409)
+        if attempt.status == PaymentAttemptStatus.PENDING.value:
+            attempt.provider_payment_id = payload.razorpay_payment_id
+        return {"verified": True}
