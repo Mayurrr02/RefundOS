@@ -222,6 +222,8 @@ def test_phase6_customer_evidence_eligibility_timeline_and_separated_approval_ex
                                 "id": f"pay_{key}",
                                 "order_id": chk["payment"]["provider_order_id"],
                                 "status": "captured",
+                                "amount": chk["order"]["total_minor"],
+                                "currency": "INR",
                             }
                         }
                     },

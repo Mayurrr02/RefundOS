@@ -159,6 +159,8 @@ def test_separation_of_duties_and_cross_tenant_approval_isolation() -> None:
                             "id": f"pay_p6sec_{suffix}",
                             "order_id": chk["payment"]["provider_order_id"],
                             "status": "captured",
+                            "amount": chk["order"]["total_minor"],
+                            "currency": "INR",
                         }
                     }
                 },

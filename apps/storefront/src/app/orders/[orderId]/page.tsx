@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Container } from "@/components/Container";
 import { Header } from "@/components/Header";
+import { SandboxPayment } from "@/components/SandboxPayment";
 import { OrderRefundPanel } from "@/components/OrderRefundPanel";
 import { apiFetch, ApiError } from "@/lib/api";
 import { formatMoney, type OrderResponse } from "@/lib/types";
@@ -16,18 +17,18 @@ export default function OrderDetailPage() {
   const { token, tenantSlug, ready } = useStorefrontSession();
 
   const [order, setOrder] = useState<OrderResponse | null>(null);
-  const [fromCheckout, setFromCheckout] = useState(false);
+  const [outcome, setOutcome] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!ready) return;
     const search = new URLSearchParams(window.location.search);
-    const isCheckout = search.get("checkout") === "1";
+    const result = search.get("checkout");
 
     if (!tenantSlug || !token) {
       Promise.resolve().then(() => {
-        setFromCheckout(isCheckout);
+        setOutcome(result);
         setLoading(false);
       });
       return;
@@ -40,14 +41,14 @@ export default function OrderDetailPage() {
     )
       .then((data) => {
         if (!cancelled) {
-          setFromCheckout(isCheckout);
+          setOutcome(result);
           setOrder(data);
           setLoading(false);
         }
       })
       .catch((err) => {
         if (!cancelled) {
-          setFromCheckout(isCheckout);
+          setOutcome(result);
           setError(
             err instanceof ApiError ? err.message : "Failed to load order",
           );
@@ -85,10 +86,6 @@ export default function OrderDetailPage() {
             <section className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
               Demo order · Payment and refunds are simulated. No money moves.
             </section>
-          ) : fromCheckout ? (
-            <section className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-              Check the payment status below for the latest confirmation from the provider.
-            </section>
           ) : null}
 
           <section className="rounded-lg border border-slate-200 bg-white p-6 shadow-xs">
@@ -117,6 +114,18 @@ export default function OrderDetailPage() {
                     {order.status}
                   </span>
                 </div>
+
+                {order.status === "pending_payment" &&
+                  order.payment_attempts.some((a) => a.provider === "razorpay") && (
+                    <SandboxPayment
+                      key={order.id}
+                      order={order}
+                      token={token}
+                      tenant={tenantSlug}
+                      initialOutcome={outcome}
+                      onRefresh={setOrder}
+                    />
+                  )}
 
                 <div>
                   <h2 className="text-sm font-semibold text-slate-900">Items</h2>

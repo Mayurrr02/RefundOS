@@ -121,6 +121,18 @@ class Settings(BaseSettings):
             raise ValueError("REDIS_URL must use the redis:// or rediss:// scheme")
         return cleaned
 
+    @property
+    def checkout_key_id(self) -> str | None:
+        """Expose only the public sandbox key when confirmation is configured."""
+        if (
+            self.payment_provider == "razorpay"
+            and self.razorpay_key_id.startswith("rzp_test_")
+            and self.razorpay_key_secret
+            and self.razorpay_webhook_secret
+        ):
+            return self.razorpay_key_id
+        return None
+
     @field_validator("razorpay_key_id")
     @classmethod
     def reject_live_razorpay_keys(cls, value: str) -> str:

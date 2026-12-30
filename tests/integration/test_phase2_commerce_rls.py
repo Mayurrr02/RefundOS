@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from refundos_api.config import Settings
 from refundos_api.dependencies import get_payment_adapter
 from refundos_api.main import create_app
@@ -70,6 +71,9 @@ def _live_settings() -> Settings:
     return Settings(
         _env_file=None,  # type: ignore[call-arg]
         environment="test",
+        razorpay_key_id="rzp_test_public",
+        razorpay_key_secret=SecretStr("checkout-test-secret"),
+        razorpay_webhook_secret=SecretStr("webhook-test-secret"),
         database_url=db_url,
         redis_url=redis_url,
         auth_token_secret=os.environ.get(
@@ -212,6 +216,54 @@ def test_storefront_checkout_inventory_idempotency_and_webhooks() -> None:
         assert chk_replay.json()["order"]["id"] == order_id
         assert fake_adapter.create_calls == 1
 
+        status = client.get("/api/v1/status")
+        assert status.json()["razorpay_key_id"] == "rzp_test_public"
+        assert "test-secret" not in status.text
+        detail = f"/api/v1/storefront/{tenant_slug}/orders/{order_id}"
+        verify = f"{detail}/verify-payment"
+        callback = {
+            "razorpay_order_id": provider_order_id,
+            "razorpay_payment_id": f"pay_rzp_{suffix}",
+            "razorpay_signature": hmac.new(
+                b"checkout-test-secret",
+                f"{provider_order_id}|pay_rzp_{suffix}".encode(),
+                hashlib.sha256,
+            ).hexdigest(),
+        }
+        assert client.post(verify, json=callback).status_code == 401
+        assert client.post(verify, headers=owner_headers, json=callback).status_code == 404
+        other_slug = f"other-{suffix}"
+        assert (
+            client.post(
+                "/api/v1/tenants",
+                headers={"Authorization": f"Bearer {owner_token}"},
+                json={"name": "Other Shop", "slug": other_slug},
+            ).status_code
+            == 201
+        )
+        assert (
+            client.post(
+                verify.replace(tenant_slug, other_slug), headers=cust_headers, json=callback
+            ).status_code
+            == 404
+        )
+        for field, value, code in (
+            ("razorpay_order_id", "order_other", 404),
+            ("razorpay_payment_id", "pay_other", 400),
+            ("razorpay_signature", "0" * 64, 400),
+        ):
+            assert (
+                client.post(
+                    verify, headers=cust_headers, json={**callback, field: value}
+                ).status_code
+                == code
+            )
+        assert client.post(verify, headers=cust_headers, json=callback).json() == {"verified": True}
+        pending = client.get(detail, headers=cust_headers).json()
+        assert pending["status"] == "pending_payment"
+        assert pending["payment_attempts"][0]["status"] == "pending"
+        assert pending["payment_attempts"][0]["provider_payment_id"] == f"pay_rzp_{suffix}"
+
         # Webhook: invalid signature -> 401
         wh_payload = json.dumps(
             {
@@ -222,6 +274,8 @@ def test_storefront_checkout_inventory_idempotency_and_webhooks() -> None:
                             "id": f"pay_rzp_{suffix}",
                             "order_id": provider_order_id,
                             "status": "captured",
+                            "amount": chk_body["order"]["total_minor"],
+                            "currency": "INR",
                         }
                     }
                 },
@@ -234,6 +288,22 @@ def test_storefront_checkout_inventory_idempotency_and_webhooks() -> None:
         )
         assert bad_wh.status_code == 401
 
+        for body, code in (
+            (wh_payload.replace(b"payment.captured", b"order.paid"), 200),
+            (wh_payload.replace(b"64000", b"65000"), 400),
+            (wh_payload.replace(b"INR", b"USD"), 400),
+        ):
+            signature = hmac.new(webhook_secret.encode(), body, hashlib.sha256).hexdigest()
+            assert (
+                client.post(
+                    "/api/v1/webhooks/payments/razorpay",
+                    content=body,
+                    headers={"X-Razorpay-Signature": signature},
+                ).status_code
+                == code
+            )
+            assert client.get(detail, headers=cust_headers).json()["status"] == "pending_payment"
+
         # Webhook: valid signature -> Order becomes paid
         good_sig = hmac.new(webhook_secret.encode("utf-8"), wh_payload, hashlib.sha256).hexdigest()
         good_wh = client.post(
@@ -243,6 +313,8 @@ def test_storefront_checkout_inventory_idempotency_and_webhooks() -> None:
         )
         assert good_wh.status_code == 200, good_wh.text
         assert good_wh.json()["status"] == "processed"
+
+        assert client.post(verify, headers=cust_headers, json=callback).status_code == 200
 
         # Duplicate webhook event -> already_processed
         dup_wh = client.post(
