@@ -354,22 +354,33 @@ async def create_refund_request(
         )
         return await load_refund_request_response(session, req)
 
-    """List refund requests belonging to the authenticated customer in this storefront."""
+
+@storefront_refund_router.get(
+    "/refund-requests",
+    response_model=list[RefundRequestResponse],
+    summary="List the customer's refund requests",
+)
+async def list_customer_refund_requests(
+    tenant_slug: str,
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> list[RefundRequestResponse]:
+    """List the signed-in customer's history without provisioning a new customer."""
     async with session.begin():
         tenant_id = await _resolve_active_tenant_id(session, tenant_slug)
         await set_tenant_rls_context(session, tenant_id)
-        customer = await _get_or_provision_customer(session, tenant_id=tenant_id, user=user)
         reqs = (
-            (
-                await session.execute(
-                    select(RefundRequest)
-                    .where(RefundRequest.customer_id == customer.id)
-                    .order_by(RefundRequest.created_at.desc())
+            await session.scalars(
+                select(RefundRequest)
+                .join(Customer, Customer.id == RefundRequest.customer_id)
+                .where(
+                    RefundRequest.tenant_id == tenant_id,
+                    Customer.tenant_id == tenant_id,
+                    Customer.user_id == user.id,
                 )
+                .order_by(RefundRequest.created_at.desc(), RefundRequest.id.desc())
             )
-            .scalars()
-            .all()
-        )
+        ).all()
         return [await load_refund_request_response(session, r) for r in reqs]
 
 
