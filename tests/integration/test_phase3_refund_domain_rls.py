@@ -308,6 +308,25 @@ async def test_phase3_auto_approve_human_approval_reject_and_timeout_reconciliat
         assert ref1.json()["latest_decision"]["outcome"] == "auto_approved"
         assert len(adapter.refund_calls) == 1
 
+        history_path = f"/api/v1/storefront/{tenant_slug}/refund-requests"
+        assert client.get(history_path).status_code == 401
+        assert client.get(history_path, headers=owner_h).json() == []
+        history = client.get(history_path, headers=cust_h)
+        assert history.status_code == 200
+        assert history.json() == [ref1.json()]
+        other_slug = f"other-{suffix}"
+        assert (
+            client.post(
+                "/api/v1/tenants",
+                headers={"Authorization": f"Bearer {owner_tok}"},
+                json={"name": "Other Shop", "slug": other_slug},
+            ).status_code
+            == 201
+        )
+        assert (
+            client.get(history_path.replace(tenant_slug, other_slug), headers=cust_h).json() == []
+        )
+
         # 2. High-value order (> 5000 INR) -> awaiting_human_approval -> approve -> execute
         assert (
             client.post(
@@ -476,6 +495,11 @@ async def test_phase3_auto_approve_human_approval_reject_and_timeout_reconciliat
         assert duplicate.status_code == 201
         assert duplicate.json()["status"] == "rejected"
         assert duplicate.json()["latest_execution"] is None
+        history = client.get(history_path, headers=cust_h).json()
+        assert history[0]["id"] == duplicate.json()["id"]
+        assert history[0]["latest_decision"]["rule_ids"] == ["duplicate_active_request_check"]
+        assert history[1]["id"] == ref4.json()["id"]
+        assert history[1]["latest_execution"]["last_error_detail"] is None
         assert len(adapter.refund_calls) == 3
         ops = client.get(
             "/api/v1/operations/refunds", headers=owner_h, params={"search": ref4.json()["id"]}
