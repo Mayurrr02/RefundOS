@@ -293,10 +293,13 @@ test.describe("RefundOS Phase 7 End-to-End Journeys", () => {
     await page.getByRole("link", { name: /View Refund Details/i }).click();
     await expect(page.getByText("Needs Information")).toBeVisible();
 
-    await page.getByLabel(/File \(JPEG/i).setInputFiles({
+    await page.getByLabel(/JPEG.*PNG/i).setInputFiles({
       name: "defect.png",
       mimeType: "image/png",
-      buffer: Buffer.from("fake-png-content"),
+      buffer: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+      ),
     });
     await page.getByRole("button", { name: /Upload Evidence/i }).click();
     await expect(
