@@ -72,6 +72,8 @@ class RefundPolicyResponse(BaseModel):
     is_active: bool
     auto_refund_threshold_minor: int
     return_window_days: int
+    require_photo: bool = False
+    require_video: bool = False
     require_evidence_above_minor: int | None
     refund_tax_proportionally: bool
     refund_shipping: bool
@@ -88,6 +90,8 @@ class RefundPolicyUpdateRequest(BaseModel):
 
     auto_refund_threshold_minor: int = Field(default=500_000, ge=0)
     return_window_days: int = Field(default=30, ge=0, le=365)
+    require_photo: bool = False
+    require_video: bool = False
     require_evidence_above_minor: int | None = Field(default=None, ge=0)
     refund_tax_proportionally: bool = True
     refund_shipping: bool = False

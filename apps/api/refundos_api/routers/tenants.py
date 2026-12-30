@@ -8,6 +8,7 @@ from refundos_database import (
     AuditLog,
     MembershipRole,
     MembershipStatus,
+    RefundPolicy,
     Tenant,
     TenantMembership,
     User,
@@ -26,7 +27,7 @@ from refundos_shared_schemas import (
     UpdateMemberRequest,
 )
 from refundos_tenant_context import TenantContext
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -85,6 +86,26 @@ async def create_tenant(
             )
 
             await set_tenant_rls_context(session, tenant_id)
+            if payload.store:
+                await session.execute(
+                    update(Tenant)
+                    .where(Tenant.id == tenant_id)
+                    .values(settings={"store": payload.store.model_dump()})
+                )
+            threshold = payload.auto_refund_threshold_minor
+            if threshold is None:
+                threshold = 0 if payload.store and payload.store.currency != "INR" else 500_000
+            await session.execute(
+                update(RefundPolicy)
+                .where(RefundPolicy.tenant_id == tenant_id, RefundPolicy.version == 1)
+                .values(
+                    auto_refund_threshold_minor=threshold,
+                    require_photo=payload.require_photo,
+                    require_video=payload.require_video,
+                    return_window_days=payload.return_window_days,
+                )
+            )
+
             session.add(
                 AuditLog(
                     id=uuid4(),
@@ -105,6 +126,7 @@ async def create_tenant(
 
     return TenantWithMembershipResponse(
         tenant=TenantResponse(
+            store=payload.store,
             id=row["tenant_id"],
             name=row["tenant_name"],
             slug=row["tenant_slug"],
@@ -234,6 +256,7 @@ async def get_current_tenant(
     result = await session.execute(select(Tenant).where(Tenant.id == tenant_ctx.tenant_id))
     tenant = result.scalar_one()
     return TenantResponse(
+        store=tenant.settings.get("store"),
         id=tenant.id,
         name=tenant.name,
         slug=tenant.slug,

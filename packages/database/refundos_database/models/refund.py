@@ -12,6 +12,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -141,6 +142,12 @@ class RefundPolicy(Base, TenantScopedMixin, TimestampMixin):
         nullable=False,
         default=30,
         server_default=text("30"),
+    )
+    require_photo: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
+    require_video: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
     )
     require_evidence_above_minor: Mapped[int | None] = mapped_column(Integer, nullable=True)
     refund_tax_proportionally: Mapped[bool] = mapped_column(
@@ -506,3 +513,19 @@ class RefundExecution(Base, TenantScopedMixin, TimestampMixin):
     last_error_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class EvidenceFile(Base, TenantScopedMixin):
+    """File bytes kept separate from request JSON and ordinary API responses."""
+
+    __tablename__ = "refund_evidence_files"
+    __table_args__ = (
+        tenant_scoped_fk("request_id", "refund_requests", ondelete="CASCADE"),
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("tenant_id", "request_id", "digest", name="uq_evidence_request_digest"),
+    )
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    request_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True))
+    digest: Mapped[str] = mapped_column(String(64))
+    content_type: Mapped[str] = mapped_column(String(40))
+    data: Mapped[bytes] = mapped_column(LargeBinary)

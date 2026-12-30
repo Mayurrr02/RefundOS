@@ -69,7 +69,7 @@ export default function AdminProductsPage() {
           slug: slug.trim().toLowerCase(),
           sku: sku.trim() || null,
           price_minor: Number.parseInt(priceMinor, 10) || 0,
-          currency: "INR",
+          currency: currentTenant?.store?.currency ?? "INR",
           stock_quantity: Number.parseInt(stockQty, 10) || 0,
           description: description.trim() || null,
           is_active: true,
@@ -207,7 +207,7 @@ export default function AdminProductsPage() {
                     type="number"
                     required
                     min={0}
-                    placeholder="Price (minor units / paise)"
+                    placeholder={`Price (${currentTenant?.store?.currency ?? "INR"} minor units)`}
                     value={priceMinor}
                     onChange={(e) => setPriceMinor(e.target.value)}
                     className="rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900"

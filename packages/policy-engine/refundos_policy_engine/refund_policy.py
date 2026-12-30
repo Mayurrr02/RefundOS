@@ -52,6 +52,8 @@ class PolicySnapshotInput(BaseModel):
     version: int = Field(ge=1)
     auto_refund_threshold_minor: int = Field(default=500_000, ge=0)
     return_window_days: int = Field(default=30, ge=0)
+    require_photo: bool = False
+    require_video: bool = False
     require_evidence_above_minor: int | None = Field(default=None, ge=0)
     refund_tax_proportionally: bool = True
     refund_shipping: bool = False
@@ -91,6 +93,7 @@ class RefundEvaluationInput(BaseModel):
     order_items: tuple[PolicyOrderItemInput, ...] = ()
     return_items: tuple[PolicyReturnItemInput, ...] = ()
     requested_amount_minor: int | None = Field(default=None, ge=1)
+    uploaded_types: tuple[str, ...] = ()
     evidence_provided: bool = False
     evidence_consistent: bool = True
     policy: PolicySnapshotInput
@@ -316,8 +319,12 @@ def evaluate_refund_policy(inp: RefundEvaluationInput) -> RefundEvaluationResult
             rule_id="partial_refund_policy_check",
         )
 
-    # Evidence completeness
-    if (
+    missing = []
+    if inp.policy.require_photo and not any(t.startswith("image/") for t in inp.uploaded_types):
+        missing.append("Upload a product photo (JPEG, PNG or WebP).")
+    if inp.policy.require_video and "video/mp4" not in inp.uploaded_types:
+        missing.append("Upload a continuous unboxing video (MP4).")
+    if missing or (
         inp.policy.require_evidence_above_minor is not None
         and calculated_minor > inp.policy.require_evidence_above_minor
         and not inp.evidence_provided
@@ -330,7 +337,7 @@ def evaluate_refund_policy(inp: RefundEvaluationInput) -> RefundEvaluationResult
             requires_human_approval=False,
             risk_score=0,
             risk_signals=(),
-            reasons=("Supporting evidence is required for this refund amount",),
+            reasons=tuple(missing) or ("Supporting evidence is required for this refund amount",),
             rule_ids=("evidence_completeness_check",),
             policy_id=inp.policy.policy_id,
             policy_version=inp.policy.version,
@@ -373,7 +380,8 @@ def evaluate_refund_policy(inp: RefundEvaluationInput) -> RefundEvaluationResult
             policy_version=inp.policy.version,
         )
 
-    if calculated_minor <= inp.policy.auto_refund_threshold_minor:
+    review_media = inp.policy.require_photo or inp.policy.require_video
+    if not review_media and calculated_minor <= inp.policy.auto_refund_threshold_minor:
         return RefundEvaluationResult(
             outcome=RefundPolicyOutcome.AUTO_APPROVED,
             eligible=True,
@@ -396,8 +404,13 @@ def evaluate_refund_policy(inp: RefundEvaluationInput) -> RefundEvaluationResult
         requires_human_approval=True,
         risk_score=risk_score,
         risk_signals=tuple(risk_signals),
-        reasons=("Eligible refund exceeds tenant auto-refund threshold",),
-        rule_ids=("eligibility_passed", "human_approval_threshold_check"),
+        reasons=("A reviewer must verify the uploaded evidence.",)
+        if review_media
+        else ("Eligible refund exceeds tenant auto-refund threshold",),
+        rule_ids=(
+            "eligibility_passed",
+            "media_review" if review_media else "human_approval_threshold_check",
+        ),
         policy_id=inp.policy.policy_id,
         policy_version=inp.policy.version,
     )
