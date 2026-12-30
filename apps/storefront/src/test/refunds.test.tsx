@@ -4,6 +4,7 @@ import { OrderRefundPanel } from "@/components/OrderRefundPanel";
 import { RefundStatusBadge } from "@/components/RefundStatusBadge";
 import {
   MAX_EVIDENCE_SIZE_BYTES,
+  formatMoney,
   validateEvidenceFile,
   type OrderResponse,
 } from "@/lib/types";
@@ -149,4 +150,14 @@ describe("Storefront Phase 6 components and validation", () => {
     });
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+});
+
+
+it("uses each currency's minor units and a separate MP4 upload limit", () => {
+  for (const [currency,major] of [["JPY",1234],["USD",12.34],["KWD",1.234]] as const) {
+    expect(formatMoney(1234,currency)).toBe(new Intl.NumberFormat(undefined,{style:"currency",currency}).format(major));
+  }
+  const video = {type:"video/mp4",size:25*1024*1024};
+  expect(validateEvidenceFile(video as File)).toBeNull();
+  expect(validateEvidenceFile({...video,size:video.size+1} as File)).toContain("25 MB");
 });

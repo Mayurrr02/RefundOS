@@ -308,6 +308,20 @@ def test_phase6_customer_evidence_eligibility_timeline_and_separated_approval_ex
         assert good_ev.json()["status"] == "awaiting_human_approval"
         assert good_ev.json()["evidence"]["files"][0]["filename"] == "receipt.png"
 
+        file_id = good_ev.json()["evidence"]["files"][0]["file_id"]
+        download = f"/api/v1/approval-tickets/{ref1_id}/evidence/{file_id}"
+        assert client.get(download, headers=cust_h).status_code in (401, 403)
+        attachment = client.get(download, headers=rev_h)
+        assert attachment.status_code == 200
+        assert attachment.content == b"\x89PNG\r\n\x1a\n1234"
+        assert "no-store" in attachment.headers["Cache-Control"]
+        duplicate = client.post(
+            f"/api/v1/storefront/{tenant_slug}/refund-requests/{ref1_id}/evidence",
+            headers=cust_h,
+            files={"file": ("again.png", b"\x89PNG\r\n\x1a\n1234", "image/png")},
+        )
+        assert duplicate.status_code == 409
+
         # 5. Customer timeline (no authorization_id exposed)
         tl = client.get(
             f"/api/v1/storefront/{tenant_slug}/refund-requests/{ref1_id}/timeline",

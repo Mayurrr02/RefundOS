@@ -18,6 +18,7 @@ from refundos_database import (
     PaymentAttempt,
     PaymentAttemptStatus,
     Product,
+    Tenant,
     User,
     set_tenant_rls_context,
 )
@@ -30,6 +31,7 @@ from refundos_shared_schemas import (
     OrderResponse,
     ProductResponse,
 )
+from refundos_shared_schemas.tenants import StoreProfile
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -142,7 +144,8 @@ async def _serialize_cart(session: AsyncSession, cart: Cart) -> CartResponse:
 
     items: list[CartItemResponse] = []
     subtotal = 0
-    currency = "INR"
+    settings = await session.scalar(select(Tenant.settings).where(Tenant.id == cart.tenant_id))
+    currency = (settings or {}).get("store", {}).get("currency", "INR")
     for cart_item, product in rows:
         currency = product.currency
         line_total = product.price_minor * cart_item.quantity
@@ -472,7 +475,16 @@ async def checkout(
             order_items_data.append((product, item.quantity, line_total))
 
         assert currency is not None
-        tax_minor, shipping_minor, total_minor = calculate_order_totals(subtotal_minor)
+        settings = await session.scalar(select(Tenant.settings).where(Tenant.id == tenant_id))
+        profile = (settings or {}).get("store")
+        store = StoreProfile.model_validate(profile) if profile else None
+        if store and store.currency != currency:
+            raise AppError(
+                code="currency_mismatch",
+                message="Cart currency differs from store currency",
+                status_code=400,
+            )
+        tax_minor, shipping_minor, total_minor = calculate_order_totals(subtotal_minor, store)
 
         order_id = uuid4()
         order_number = f"ORD-{order_id.hex[:10].upper()}"

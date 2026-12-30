@@ -136,6 +136,7 @@ export default function RefundDetailPage() {
       return;
     }
 
+    const form = e.currentTarget as HTMLFormElement;
     setUploadingEvidence(true);
     setActionError(null);
     setActionMessage(null);
@@ -154,6 +155,7 @@ export default function RefundDetailPage() {
         },
       );
       setEvidenceFile(null);
+      form.reset();
       setEvidenceNote("");
       setActionMessage("Evidence uploaded successfully.");
       await loadData();
@@ -403,17 +405,24 @@ export default function RefundDetailPage() {
                       <h2 className="text-sm font-semibold text-slate-900">
                         Upload Evidence
                       </h2>
+                      {Array.isArray(refund.evidence.files) && refund.evidence.files.length > 0 && (
+                        <ul className="text-xs text-slate-700">
+                          {refund.evidence.files.map((file, i) => file?.file_id && (
+                            <li className="break-all" key={i}>Received · {String(file.filename)}</li>
+                          ))}
+                        </ul>
+                      )}
                       <div>
                         <label
                           htmlFor="evidence-file"
                           className="block text-xs font-medium text-slate-700"
                         >
-                          File (JPEG, PNG, WebP, or PDF · max 5 MB)
+                          JPEG, PNG, WebP or PDF up to 5 MB · MP4 up to 25 MB
                         </label>
                         <input
                           id="evidence-file"
                           type="file"
-                          accept="image/jpeg,image/png,image/webp,application/pdf"
+                          accept="image/jpeg,image/png,image/webp,application/pdf,video/mp4"
                           onChange={(e) =>
                             setEvidenceFile(e.target.files?.[0] ?? null)
                           }

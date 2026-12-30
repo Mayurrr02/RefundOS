@@ -99,7 +99,7 @@ export function OrderRefundPanel({
     if (requestedAmountMinor.trim()) {
       const parsed = Number.parseInt(requestedAmountMinor.trim(), 10);
       if (!Number.isFinite(parsed) || parsed <= 0) {
-        setActionError("Requested amount must be a positive integer (paise).");
+        setActionError("Requested amount must be a positive integer in minor units.");
         return;
       }
       amountMinor = parsed;
@@ -348,14 +348,14 @@ export function OrderRefundPanel({
                 htmlFor="refund-amount-minor"
                 className="block text-xs font-medium text-slate-700"
               >
-                Requested Amount in Minor Units / Paise (optional — leave blank
+                Requested Amount in {order.currency} minor units (optional — leave blank
                 for full eligible amount)
               </label>
               <input
                 id="refund-amount-minor"
                 type="number"
                 min={1}
-                placeholder="e.g. 50000 for INR 500.00"
+                placeholder="Amount in order currency minor units"
                 value={requestedAmountMinor}
                 onChange={(e) => setRequestedAmountMinor(e.target.value)}
                 className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 sm:w-72"

@@ -28,6 +28,7 @@ from refundos_database import (
     ReturnRequestStatus,
     can_transition_refund_request,
 )
+from refundos_database.models.refund import EvidenceFile
 from refundos_policy_engine import (
     PolicyOrderItemInput,
     PolicyReturnItemInput,
@@ -83,6 +84,8 @@ def serialize_refund_policy(policy: RefundPolicy) -> RefundPolicyResponse:
         is_active=policy.is_active,
         auto_refund_threshold_minor=policy.auto_refund_threshold_minor,
         return_window_days=policy.return_window_days,
+        require_photo=policy.require_photo,
+        require_video=policy.require_video,
         require_evidence_above_minor=policy.require_evidence_above_minor,
         refund_tax_proportionally=policy.refund_tax_proportionally,
         refund_shipping=policy.refund_shipping,
@@ -385,7 +388,21 @@ async def _build_evaluation_input(
             for ri in ret_items
         ]
 
-    evidence_provided = bool(evidence.get("urls") or evidence.get("note") or evidence.get("files"))
+    uploaded_types = (
+        tuple(
+            await session.scalars(
+                select(EvidenceFile.content_type).where(
+                    EvidenceFile.tenant_id == tenant_id,
+                    EvidenceFile.request_id == refund_request_id,
+                )
+            )
+        )
+        if policy.require_photo or policy.require_video
+        else ()
+    )
+    evidence_provided = bool(uploaded_types) or bool(
+        evidence.get("urls") or evidence.get("note") or evidence.get("files")
+    )
     evidence_consistent = bool(evidence.get("consistent", True))
 
     eval_input = RefundEvaluationInput(
@@ -425,6 +442,7 @@ async def _build_evaluation_input(
         ),
         return_items=tuple(return_items_input),
         requested_amount_minor=requested_amount_minor,
+        uploaded_types=uploaded_types,
         evidence_provided=evidence_provided,
         evidence_consistent=evidence_consistent,
         policy=PolicySnapshotInput(
@@ -432,6 +450,8 @@ async def _build_evaluation_input(
             version=policy.version,
             auto_refund_threshold_minor=policy.auto_refund_threshold_minor,
             return_window_days=policy.return_window_days,
+            require_photo=policy.require_photo,
+            require_video=policy.require_video,
             require_evidence_above_minor=policy.require_evidence_above_minor,
             refund_tax_proportionally=policy.refund_tax_proportionally,
             refund_shipping=policy.refund_shipping,

@@ -8,12 +8,59 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from refundos_shared_schemas.auth import _normalize_and_validate_email
 
+STORE_CURRENCIES = frozenset(
+    """
+AED AFN ALL AMD AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN
+BZD CAD CDF CHF CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL
+GHS GIP GMD GNF GTQ GYD HKD HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF
+KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR
+MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR
+SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX
+USD UYU UZS VES VND VUV WST XAF XCD XCG XOF XPF YER ZAR ZMW ZWG
+""".split()  # noqa: SIM905
+)
+
+
+class StoreProfile(BaseModel):
+    """Explicit store settings; monetary values are in the store currency's minor units."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    currency: str = "INR"
+    time_zone: str = "UTC"
+    tax_bps: int = Field(default=0, ge=0, le=10000)
+    shipping_minor: int = Field(default=0, ge=0, le=100000000)
+    free_shipping_minor: int | None = Field(default=None, ge=0, le=1000000000)
+
+    @field_validator("currency")
+    @classmethod
+    def valid_currency(cls, value: str) -> str:
+        code = value.strip().upper()
+        if code not in STORE_CURRENCIES:
+            raise ValueError("Unsupported store currency")
+        return code
+
+    @field_validator("time_zone")
+    @classmethod
+    def valid_zone(cls, value: str) -> str:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError("Use an IANA time zone") from exc
+        return value
+
 
 class CreateTenantRequest(BaseModel):
     """Request to register a new tenant business."""
 
     model_config = ConfigDict(frozen=True)
 
+    store: StoreProfile | None = None
+    require_photo: bool = False
+    require_video: bool = False
+    return_window_days: int = Field(default=30, ge=0, le=365)
+    auto_refund_threshold_minor: int | None = Field(default=None, ge=0, le=1000000000)
     name: str = Field(min_length=2, max_length=200)
     slug: str = Field(
         min_length=2,
@@ -44,6 +91,7 @@ class TenantResponse(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
+    store: StoreProfile | None = None
     id: UUID
     name: str
     slug: str

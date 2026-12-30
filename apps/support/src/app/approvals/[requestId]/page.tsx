@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { Container } from "@/components/Container";
 import { Header } from "@/components/Header";
-import { apiFetch, ApiError } from "@/lib/api";
+import { apiFetch, ApiError, getApiBaseUrl } from "@/lib/api";
 import { formatMoney, type ApprovalCaseDetailResponse } from "@/lib/types";
 import { useSupportSession } from "@/lib/useSupportSession";
 
@@ -25,6 +25,19 @@ export default function ApprovalCaseDetailPage() {
   const [submitting, setSubmitting] = useState(false);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  async function download(id: string) {
+    if (!token || !/^[a-f0-9-]{36}$/.test(id)) return;
+    try {
+      const res = await fetch(getApiBaseUrl() + "/api/v1/approval-tickets/" + encodeURIComponent(requestId) + "/evidence/" + id, {headers:{Authorization:"Bearer "+token}});
+      if (!res.ok) throw new Error();
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(await res.blob());
+      link.download = "evidence-"+id;
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+    } catch {setActionError("Could not download this attachment.");}
+  }
 
   const loadDetail = useCallback(async () => {
     if (!token || !currentTenant) {
@@ -354,8 +367,12 @@ export default function ApprovalCaseDetailPage() {
                       Submitted Evidence
                     </h2>
                     <pre className="mt-2 overflow-x-auto rounded-md border border-slate-200 bg-slate-50 p-3 font-mono text-slate-700">
-                      {JSON.stringify(req.evidence, null, 2)}
+                      {JSON.stringify({...req.evidence, files: undefined}, null, 2)}
                     </pre>
+                    {Array.isArray(req.evidence.files) && req.evidence.files.map((file,i)=>file && (
+                      <div className="mt-2 break-all" key={i}>
+                      {file.file_id ? <button type="button" className="text-blue-700 underline" onClick={()=>void download(file.file_id)}>Download {String(file.filename)} ({String(file.content_type)})</button> : "Metadata only · "+String(file.filename)}
+                      </div>))}
                   </div>
                 ) : null}
 
