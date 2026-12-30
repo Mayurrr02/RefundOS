@@ -566,6 +566,7 @@ test.describe("RefundOS Phase 7 End-to-End Journeys", () => {
     await expect(page.getByText("INR", { exact: true })).toBeVisible();
     await expect(page.getByText("USD", { exact: true })).toBeVisible();
     await expect(page.getByText("[PROVIDER_TIMEOUT]")).toBeVisible();
+    await expect(page.getByText("Gateway timeout", { exact: true })).toBeVisible();
     await expect(page.getByText(/NOTIFICATION_DELIVERY_FAILURE/)).toBeVisible();
 
     await page.getByLabel("Search refunds").fill("Provider");

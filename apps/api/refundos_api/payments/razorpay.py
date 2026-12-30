@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import logging
+import re
 from datetime import UTC, datetime
 
 import httpx
@@ -10,6 +11,7 @@ from refundos_database import PaymentAttemptStatus, RefundExecutionStatus
 
 from refundos_api.payments.adapter import (
     PaymentOrderResult,
+    PaymentOutcomeUnknown,
     PaymentProviderError,
     PaymentProviderTimeoutError,
     PaymentStatusResult,
@@ -49,6 +51,94 @@ def normalize_razorpay_refund_status(provider_status: str) -> RefundExecutionSta
         provider_status.strip().lower(),
         RefundExecutionStatus.PROCESSING,
     )
+
+
+# Never persist free text, metadata or arbitrary identifiers from a provider error.
+_REFUND_HINTS = {
+    "authentication": "Verify the active test account and credentials.",
+    "key/secret": "Verify the active test account and credentials.",
+    "not enough balance": "Check the merchant refund balance.",
+    "insufficient balance": "Check the merchant refund balance.",
+    "does not have enough balance": "Check the merchant refund balance.",
+    "greater than amount captured": "Check the remaining captured amount.",
+    "amount must be at least": "Check the minimum refund amount.",
+    "amount must be an integer": "Use integer currency subunits.",
+    "selected speed is invalid": "Check refund speed.",
+    "not a valid id": "Check the captured payment ID.",
+    "payment status should be captured": "Verify payment capture.",
+    "not supported for this payment method": "Check payment method eligibility.",
+    "refunds cannot be created": "Check account refund permissions.",
+    "dispute": "Check open disputes.",
+    "idempotency": "Compare the original refund key and request body.",
+    "already been processed": "Check existing refunds before proceeding.",
+    "fully refunded": "Check existing refunds before proceeding.",
+    "duplicate receipt": "Check existing refunds before proceeding.",
+    "operation is in progress": "Check pending payment operations.",
+}
+_SAFE_ERROR_FIELDS = {
+    "code": {"BAD_REQUEST_ERROR", "GATEWAY_ERROR", "SERVER_ERROR"},
+    "source": {"business", "customer", "bank", "gateway", "internal", "razorpay"},
+    "step": {"payment_initiation", "refund_initiation", "refund_processing"},
+    "reason": {
+        "input_validation_failed",
+        "insufficient_balance",
+        "payment_not_captured",
+        "payment_already_refunded",
+        "invalid_request_error",
+        "refund_failed",
+        "insufficient_funds",
+        "server_error",
+        "payment_failed",
+    },
+    "field": {"amount", "payment_id", "speed", "receipt", "notes", "X-Refund-Idempotency"},
+}
+
+
+def _refund_json(response: httpx.Response) -> dict[str, object]:
+    try:
+        body = response.json()
+    except (ValueError, RecursionError):
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+def _refund_error(response: httpx.Response) -> PaymentProviderError:
+    error = _refund_json(response).get("error")
+    if not isinstance(error, dict):
+        error = {}
+    details = [
+        f"{key}={error[key]}"
+        for key, allowed in _SAFE_ERROR_FIELDS.items()
+        if isinstance(error.get(key), str) and error[key] in allowed
+    ]
+    raw = error.get("description")
+    description = raw.lower() if isinstance(raw, str) else ""
+    hint = next(
+        (msg for phrase, msg in _REFUND_HINTS.items() if phrase in description),
+        "Check the payment and refund history in Razorpay.",
+    )
+    status = response.status_code
+    message = " ".join([f"Razorpay refund HTTP {status}.", *details, hint])
+    if (
+        any(
+            phrase in description
+            for phrase in (
+                "fully refunded",
+                "already been processed",
+                "duplicate receipt",
+            )
+        )
+        or error.get("reason") == "payment_already_refunded"
+    ):
+        return PaymentOutcomeUnknown(message, code="refund_review_required")
+    if (
+        status >= 500
+        or status < 400
+        or status in (408, 409, 425, 429)
+        or ("operation is in progress" in description)
+    ):
+        return PaymentOutcomeUnknown(message, code="refund_uncertain")
+    return PaymentProviderError(message, code="refund_rejected")
 
 
 class RazorpayTestAdapter:
@@ -209,11 +299,16 @@ class RazorpayTestAdapter:
     ) -> RefundOrderResult:
         """Initiate a refund against a captured Razorpay payment in test mode."""
         key_id, key_secret = self._require_api_credentials()
-        payload: dict[str, object] = {
-            "amount": amount_minor,
-            "notes": notes or {},
-        }
-        headers = {"X-Razorpay-Idempotency": idempotency_key}
+        if not re.fullmatch(r"[A-Za-z0-9_-]{10,}", idempotency_key):
+            raise PaymentProviderError("Invalid refund key", code="invalid_refund_key")
+        if not re.fullmatch(r"pay_[A-Za-z0-9_]+", provider_payment_id):
+            raise PaymentProviderError("Invalid payment ID", code="invalid_payment_id")
+        if type(amount_minor) is not int or amount_minor <= 0:
+            raise PaymentProviderError("Invalid refund amount", code="invalid_refund_amount")
+        payload: dict[str, object] = {"amount": amount_minor, "speed": "normal"}
+        if notes:
+            payload["notes"] = notes
+        headers = {"X-Refund-Idempotency": idempotency_key}
         url = f"{self._base_url}/payments/{provider_payment_id}/refund"
 
         try:
@@ -239,23 +334,29 @@ class RazorpayTestAdapter:
             logger.warning("Razorpay create_refund transport error; reconciliation required")
             raise PaymentProviderTimeoutError("Payment provider transport error") from exc
 
-        if resp.status_code >= 400:
-            logger.warning(
-                "Razorpay create_refund rejected",
-                extra={"extra_fields": {"status_code": resp.status_code}},
-            )
-            raise PaymentProviderError(
-                f"Payment provider rejected refund (HTTP {resp.status_code})",
-                code="refund_rejected",
-            )
+        if not resp.is_success:
+            raise _refund_error(resp)
 
-        data = resp.json()
+        data = _refund_json(resp)
+        refund_id = data.get("id")
+        if (
+            not isinstance(refund_id, str)
+            or not re.fullmatch(r"rfnd_[a-zA-Z0-9_]{1,123}", refund_id)
+            or data.get("payment_id") != provider_payment_id
+            or type(data.get("amount")) is not int
+            or data.get("amount") != amount_minor
+            or data.get("currency") != currency
+        ):
+            raise PaymentOutcomeUnknown(
+                "Unexpected Razorpay refund response. Verify the payment in Razorpay.",
+                code="refund_review_required" if refund_id else "refund_response_invalid",
+            )
         return RefundOrderResult(
             provider=self.provider_name,
-            provider_refund_id=str(data["id"]),
+            provider_refund_id=refund_id,
             status=normalize_razorpay_refund_status(str(data.get("status", "pending"))),
-            amount_minor=int(data.get("amount", amount_minor)),
-            currency=str(data.get("currency", currency)),
+            amount_minor=amount_minor,
+            currency=currency,
         )
 
     async def fetch_refund_status(
@@ -265,7 +366,6 @@ class RazorpayTestAdapter:
         provider_payment_id: str | None = None,
     ) -> RefundStatusResult:
         """Fetch a Razorpay refund's status for reconciliation."""
-        _ = provider_payment_id
         key_id, key_secret = self._require_api_credentials()
         url = f"{self._base_url}/refunds/{provider_refund_id}"
         try:
@@ -285,10 +385,17 @@ class RazorpayTestAdapter:
                 code="refund_fetch_failed",
             )
 
-        data = resp.json()
+        data = _refund_json(resp)
+        if data.get("id") != provider_refund_id or (
+            provider_payment_id and data.get("payment_id") != provider_payment_id
+        ):
+            raise PaymentProviderError("Unexpected refund status", code="refund_response_invalid")
+        status = normalize_razorpay_refund_status(str(data.get("status", "pending")))
         return RefundStatusResult(
             provider=self.provider_name,
-            provider_refund_id=str(data["id"]),
-            status=normalize_razorpay_refund_status(str(data.get("status", "pending"))),
-            failure_reason=data.get("error_description"),
+            provider_refund_id=provider_refund_id,
+            status=status,
+            failure_reason="Check the failed refund in Razorpay."
+            if status == RefundExecutionStatus.FAILED
+            else None,
         )

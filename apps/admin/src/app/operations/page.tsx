@@ -425,6 +425,11 @@ export default function AdminOperationsPage() {
                                             [{ex.last_error_code}]
                                           </span>
                                         ) : null}
+                                        {ex.last_error_code && ex.last_error_detail ? (
+                                          <p className="mt-1 max-w-sm break-words text-red-700">
+                                            {ex.last_error_detail}
+                                          </p>
+                                        ) : null}
                                       </div>
                                     ))
                                   )}

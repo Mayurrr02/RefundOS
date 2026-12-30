@@ -21,6 +21,7 @@ from refundos_api.payments import (
 from refundos_api.services import reconcile_pending_refund_executions
 from refundos_database import (
     PaymentAttemptStatus,
+    RefundExecution,
     RefundExecutionStatus,
     create_async_engine_from_url,
     create_session_factory,
@@ -35,6 +36,8 @@ class _Phase3FakeAdapter:
 
     def __init__(self, webhook_secret: str) -> None:
         self.webhook_secret = webhook_secret
+        self.pending_refund = False
+        self.status_calls = 0
         self.timeout_next_refund = False
         self.refund_calls: list[tuple[str, int, str]] = []
 
@@ -88,7 +91,9 @@ class _Phase3FakeAdapter:
         return RefundOrderResult(
             provider="razorpay",
             provider_refund_id=f"rfnd_{uuid4().hex[:10]}",
-            status=RefundExecutionStatus.SUCCEEDED,
+            status=RefundExecutionStatus.PROCESSING
+            if self.pending_refund
+            else RefundExecutionStatus.SUCCEEDED,
             amount_minor=amount_minor,
             currency=currency,
         )
@@ -99,7 +104,8 @@ class _Phase3FakeAdapter:
         provider_refund_id: str,
         provider_payment_id: str | None = None,
     ) -> RefundStatusResult:
-        _ = provider_payment_id
+        self.status_calls += 1
+        assert provider_payment_id == self.refund_calls[-1][0]
         return RefundStatusResult(
             provider="razorpay",
             provider_refund_id=provider_refund_id,
@@ -450,20 +456,84 @@ async def test_phase3_auto_approve_human_approval_reject_and_timeout_reconciliat
         assert ref4.json()["status"] == "reconciliation_required"
         assert ref4.json()["latest_execution"]["reconciliation_status"] == "pending"
 
+        assert ref4.json()["latest_execution"]["last_error_detail"] is None
+        path = f"/api/v1/storefront/{tenant_slug}/refund-requests"
+        body = {
+            "order_id": chk4["order"]["id"],
+            "currency": "INR",
+            "reason": "Damaged",
+            "idempotency_key": f"ref4-{suffix}",
+        }
+        assert client.post(path, headers=cust_h, json=body).json()["id"] == ref4.json()["id"]
+        eligibility = client.get(
+            f"/api/v1/storefront/{tenant_slug}/orders/{chk4['order']['id']}/refund-eligibility",
+            headers=cust_h,
+        )
+        assert eligibility.json()["remaining_refundable_minor"] == 0
+        duplicate = client.post(
+            path, headers=cust_h, json={**body, "idempotency_key": f"duplicate-{suffix}"}
+        )
+        assert duplicate.status_code == 201
+        assert duplicate.json()["status"] == "rejected"
+        assert duplicate.json()["latest_execution"] is None
+        assert len(adapter.refund_calls) == 3
+        ops = client.get(
+            "/api/v1/operations/refunds", headers=owner_h, params={"search": ref4.json()["id"]}
+        )
+        assert (
+            ops.json()["items"][0]["executions"][0]["last_error_detail"]
+            == "Simulated refund timeout"
+        )
+
     # Reconcile via durable DB helper (simulating worker restart)
     engine = create_async_engine_from_url(settings.database_url)
     session_factory = create_session_factory(engine)
     try:
         async with session_factory() as session, session.begin():
             await set_tenant_rls_context(session, UUID(tenant_id))
+            row = await session.get(RefundExecution, UUID(ref4.json()["latest_execution"]["id"]))
+            assert row is not None
+            key = row.idempotency_key
+            row.idempotency_key = f"refund:{ref4.json()['id']}"
+            await session.flush()
+            assert not await reconcile_pending_refund_executions(
+                session, tenant_id=UUID(tenant_id), payment_adapter=adapter
+            )
+            assert row.reconciliation_status == "discrepancy"
+            assert len(adapter.refund_calls) == 3
+            # Restore the new execution fixture, then simulate a second lost response.
+            row.idempotency_key = key
+            row.reconciliation_status = "pending"
+            await session.flush()
+            adapter.timeout_next_refund = True
+            assert not await reconcile_pending_refund_executions(
+                session, tenant_id=UUID(tenant_id), payment_adapter=adapter
+            )
+            assert row.status == "reconciliation_required"
+            adapter.pending_refund = True
+            assert not await reconcile_pending_refund_executions(
+                session, tenant_id=UUID(tenant_id), payment_adapter=adapter
+            )
+            assert row.status == "processing"
+            assert row.provider_refund_id
+            assert len(adapter.refund_calls) == 5
+            assert adapter.status_calls == 0
             reconciled = await reconcile_pending_refund_executions(
                 session,
                 tenant_id=UUID(tenant_id),
                 payment_adapter=adapter,
             )
+            assert adapter.status_calls == 1
             assert len(reconciled) == 1
             assert reconciled[0].status == "succeeded"
             assert reconciled[0].reconciliation_status == "reconciled"
-            assert reconciled[0].idempotency_key == f"refund:{ref4.json()['id']}"
+            assert reconciled[0].idempotency_key == key
+            assert reconciled[0].last_error_detail is None
+            assert len(adapter.refund_calls) == 5
+            assert adapter.refund_calls[-3:] == [adapter.refund_calls[-1]] * 3
+            assert not await reconcile_pending_refund_executions(
+                session, tenant_id=UUID(tenant_id), payment_adapter=adapter
+            )
+            assert len(adapter.refund_calls) == 5
     finally:
         await engine.dispose()
