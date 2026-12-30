@@ -1,7 +1,7 @@
 """Refund domain orchestration, durable authorization boundary, and reconciliation."""
 
 from datetime import UTC, datetime, timedelta
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from fastapi import status
 from refundos_database import (
@@ -54,9 +54,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from refundos_api.errors import AppError
 from refundos_api.metrics import metrics_registry
 from refundos_api.payments import (
+    PaymentOutcomeUnknown,
     PaymentProviderAdapter,
     PaymentProviderError,
-    PaymentProviderTimeoutError,
+    RefundOrderResult,
 )
 from refundos_api.services.notifications import enqueue_notification
 
@@ -213,7 +214,7 @@ async def load_refund_request_response(
                 status=execution.status,
                 reconciliation_status=execution.reconciliation_status,
                 last_error_code=execution.last_error_code,
-                last_error_detail=execution.last_error_detail,
+                last_error_detail=None,  # Diagnostics belong in the owner/admin operations API.
                 submitted_at=execution.submitted_at,
                 completed_at=execution.completed_at,
             )
@@ -704,6 +705,25 @@ async def evaluate_and_route_refund_request(
     return refund_request
 
 
+def _refund_key(req: RefundRequest, payment: PaymentAttempt) -> str:
+    if payment.provider != "razorpay":
+        return f"refund:{req.id}"
+    # Stable even if a lost DB commit causes the same client request to be recreated.
+    return f"refund_{uuid5(req.tenant_id, f'{payment.id}:{req.idempotency_key}').hex}"
+
+
+async def _submit_refund(
+    adapter: PaymentProviderAdapter, execution: RefundExecution, payment_id: str
+) -> RefundOrderResult:
+    # Only immutable fields. A replay must send the identical amount, speed and key.
+    return await adapter.create_refund(
+        provider_payment_id=payment_id,
+        amount_minor=execution.amount_minor,
+        currency=execution.currency,
+        idempotency_key=execution.idempotency_key,
+    )
+
+
 async def execute_authorized_refund(
     session: AsyncSession,
     *,
@@ -851,10 +871,10 @@ async def execute_authorized_refund(
             status_code=status.HTTP_409_CONFLICT,
         )
 
-    exec_idempotency_key = f"refund:{req.id}"
+    exec_idempotency_key = _refund_key(req, payment)
     existing_exec = (
         await session.execute(
-            select(RefundExecution).where(RefundExecution.idempotency_key == exec_idempotency_key)
+            select(RefundExecution).where(RefundExecution.refund_request_id == req.id)
         )
     ).scalar_one_or_none()
     if existing_exec is not None:
@@ -883,13 +903,7 @@ async def execute_authorized_refund(
     await session.flush()
 
     try:
-        provider_res = await payment_adapter.create_refund(
-            provider_payment_id=payment.provider_payment_id,
-            amount_minor=auth.authorized_amount_minor,
-            currency=auth.currency,
-            idempotency_key=exec_idempotency_key,
-            notes={"refund_request_id": str(req.id), "tenant_id": str(tenant_id)},
-        )
+        provider_res = await _submit_refund(payment_adapter, execution, payment.provider_payment_id)
         execution.provider_refund_id = provider_res.provider_refund_id
         execution.status = provider_res.status.value
         if provider_res.status == RefundExecutionStatus.SUCCEEDED:
@@ -898,14 +912,18 @@ async def execute_authorized_refund(
             req.status = RefundRequestStatus.SUCCEEDED.value
         elif provider_res.status == RefundExecutionStatus.FAILED:
             execution.reconciliation_status = ReconciliationStatus.NOT_NEEDED.value
+            execution.last_error_code = "refund_failed"
+            execution.last_error_detail = "Check the failed refund with the payment provider."
             execution.completed_at = datetime.now(UTC)
             req.status = RefundRequestStatus.FAILED.value
         else:
             execution.reconciliation_status = ReconciliationStatus.PENDING.value
             req.status = RefundRequestStatus.PROCESSING.value
-    except PaymentProviderTimeoutError as exc:
+    except PaymentOutcomeUnknown as exc:
         execution.status = RefundExecutionStatus.RECONCILIATION_REQUIRED.value
         execution.reconciliation_status = ReconciliationStatus.PENDING.value
+        if exc.code == "refund_review_required":
+            execution.reconciliation_status = ReconciliationStatus.DISCREPANCY.value
         execution.last_error_code = exc.code
         execution.last_error_detail = exc.message
         req.status = RefundRequestStatus.RECONCILIATION_REQUIRED.value
@@ -1011,48 +1029,64 @@ async def reconcile_pending_refund_executions(
             )
         ).scalar_one()
 
-        if execution.provider_refund_id:
-            status_res = await payment_adapter.fetch_refund_status(
-                provider_refund_id=execution.provider_refund_id,
+        payment = (
+            await session.execute(
+                select(PaymentAttempt).where(
+                    PaymentAttempt.id == execution.payment_attempt_id,
+                    PaymentAttempt.tenant_id == tenant_id,
+                )
             )
-            execution.status = status_res.status.value
-            if status_res.status == RefundExecutionStatus.SUCCEEDED:
-                execution.reconciliation_status = ReconciliationStatus.RECONCILED.value
-                execution.completed_at = datetime.now(UTC)
+        ).scalar_one()
+        if not payment.provider_payment_id or payment.provider != execution.provider:
+            continue
+
+        try:
+            if execution.provider_refund_id:
+                result = await payment_adapter.fetch_refund_status(
+                    provider_refund_id=execution.provider_refund_id,
+                    provider_payment_id=payment.provider_payment_id,
+                )
+                resolved = result.status
+            else:
+                # Old Razorpay POSTs lacked a working idempotency header. Sending a
+                # corrected key now could duplicate an already accepted refund.
+                if execution.idempotency_key != _refund_key(req, payment):
+                    execution.reconciliation_status = ReconciliationStatus.DISCREPANCY.value
+                    execution.last_error_code = "refund_review_required"
+                    execution.last_error_detail = (
+                        "Verify the original refund manually before any further action."
+                    )
+                    continue
+                submitted = await _submit_refund(
+                    payment_adapter, execution, payment.provider_payment_id
+                )
+                execution.provider_refund_id = submitted.provider_refund_id
+                resolved = submitted.status
+        except PaymentProviderError as exc:
+            # A later rejection cannot establish that the original POST failed.
+            execution.last_error_code = exc.code
+            execution.last_error_detail = exc.message
+            if exc.code == "refund_review_required" or (
+                not execution.provider_refund_id and not isinstance(exc, PaymentOutcomeUnknown)
+            ):
+                execution.reconciliation_status = ReconciliationStatus.DISCREPANCY.value
+            continue
+
+        execution.status = resolved.value
+        execution.last_error_code = None
+        execution.last_error_detail = None
+        if resolved in (RefundExecutionStatus.SUCCEEDED, RefundExecutionStatus.FAILED):
+            execution.reconciliation_status = ReconciliationStatus.RECONCILED.value
+            execution.completed_at = datetime.now(UTC)
+            if resolved == RefundExecutionStatus.SUCCEEDED:
                 req.status = RefundRequestStatus.SUCCEEDED.value
-            elif status_res.status == RefundExecutionStatus.FAILED:
-                execution.reconciliation_status = ReconciliationStatus.RECONCILED.value
-                execution.last_error_detail = status_res.failure_reason
-                execution.completed_at = datetime.now(UTC)
+            else:
                 req.status = RefundRequestStatus.FAILED.value
+                execution.last_error_code = "refund_failed"
+                execution.last_error_detail = "Check the failed refund with the payment provider."
             updated.append(execution)
         else:
-            # Ambiguous timeout before provider_refund_id was received: re-submit with
-            # the SAME idempotency_key rather than creating a new key.
-            payment = (
-                await session.execute(
-                    select(PaymentAttempt).where(PaymentAttempt.id == execution.payment_attempt_id)
-                )
-            ).scalar_one()
-            if payment.provider_payment_id:
-                res = await payment_adapter.create_refund(
-                    provider_payment_id=payment.provider_payment_id,
-                    amount_minor=execution.amount_minor,
-                    currency=execution.currency,
-                    idempotency_key=execution.idempotency_key,
-                    notes={"refund_request_id": str(req.id), "tenant_id": str(tenant_id)},
-                )
-                execution.provider_refund_id = res.provider_refund_id
-                execution.status = res.status.value
-                if res.status == RefundExecutionStatus.SUCCEEDED:
-                    execution.reconciliation_status = ReconciliationStatus.RECONCILED.value
-                    execution.completed_at = datetime.now(UTC)
-                    req.status = RefundRequestStatus.SUCCEEDED.value
-                elif res.status == RefundExecutionStatus.FAILED:
-                    execution.reconciliation_status = ReconciliationStatus.RECONCILED.value
-                    execution.completed_at = datetime.now(UTC)
-                    req.status = RefundRequestStatus.FAILED.value
-                updated.append(execution)
+            req.status = RefundRequestStatus.PROCESSING.value
 
     await session.flush()
     return updated

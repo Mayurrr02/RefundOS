@@ -16,7 +16,11 @@ class PaymentProviderError(Exception):
         self.message = message
 
 
-class PaymentProviderTimeoutError(PaymentProviderError):
+class PaymentOutcomeUnknown(PaymentProviderError):
+    """The operation might have succeeded. Keep the authorized balance reserved."""
+
+
+class PaymentProviderTimeoutError(PaymentOutcomeUnknown):
     """Raised when a payment/refund call times out or has an ambiguous transport outcome."""
 
     def __init__(self, message: str = "Payment provider request timed out") -> None:

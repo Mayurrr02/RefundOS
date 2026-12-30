@@ -196,6 +196,7 @@ async def test_razorpay_create_refund_and_timeout_handling() -> None:
             200,
             json={
                 "id": "rfnd_test_001",
+                "payment_id": "pay_123",
                 "amount": 50_000,
                 "currency": "INR",
                 "status": "processed",
@@ -213,7 +214,7 @@ async def test_razorpay_create_refund_and_timeout_handling() -> None:
             provider_payment_id="pay_123",
             amount_minor=50_000,
             currency="INR",
-            idempotency_key="refund:1",
+            idempotency_key="refund_test_1",
         )
         assert res.provider_refund_id == "rfnd_test_001"
         assert res.status == RefundExecutionStatus.SUCCEEDED
@@ -233,7 +234,7 @@ async def test_razorpay_create_refund_and_timeout_handling() -> None:
                 provider_payment_id="pay_123",
                 amount_minor=50_000,
                 currency="INR",
-                idempotency_key="refund:2",
+                idempotency_key="refund_test_2",
             )
 
     def reject_handler(_req: httpx.Request) -> httpx.Response:
@@ -251,5 +252,5 @@ async def test_razorpay_create_refund_and_timeout_handling() -> None:
                 provider_payment_id="pay_123",
                 amount_minor=50_000,
                 currency="INR",
-                idempotency_key="refund:3",
+                idempotency_key="refund_test_3",
             )

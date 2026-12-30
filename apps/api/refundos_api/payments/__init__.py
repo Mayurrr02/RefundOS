@@ -2,6 +2,7 @@
 
 from refundos_api.payments.adapter import (
     PaymentOrderResult,
+    PaymentOutcomeUnknown,
     PaymentProviderAdapter,
     PaymentProviderError,
     PaymentProviderTimeoutError,
@@ -17,6 +18,7 @@ from refundos_api.payments.razorpay import (
 
 __all__ = [
     "PaymentOrderResult",
+    "PaymentOutcomeUnknown",
     "PaymentProviderAdapter",
     "PaymentProviderError",
     "PaymentProviderTimeoutError",

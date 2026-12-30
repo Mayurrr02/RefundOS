@@ -19,7 +19,7 @@ Defined in `packages/database/refundos_database/models/refund.py` and migrated i
 | `refund_decision_records` | Immutable deterministic evaluation snapshot | Captures policy inputs, risk score/signals, and decision outcome |
 | `refund_approvals` | Durable human reviewer decision | Unique `(tenant_id, refund_request_id)`, bound to `reviewer_membership_id` in the same tenant |
 | `refund_authorizations` | One-time execution authorization | 15-minute TTL, `active\|consumed\|expired\|revoked`, nullable `approval_id` |
-| `refund_executions` | Durable provider execution & reconciliation ledger | `idempotency_key = "refund:{refund_request_id}"`, `reconciliation_status`: `not_needed\|pending\|reconciled\|discrepancy` |
+| `refund_executions` | Durable provider execution & reconciliation ledger | Stable provider-specific `idempotency_key`, `reconciliation_status`: `not_needed\|pending\|reconciled\|discrepancy` |
 
 All 8 tables include `TenantScopedMixin`, `tenant_scoped_fk(...)`, and `ENABLE` + `FORCE ROW LEVEL SECURITY` for the non-owner `refundos_app` (`NOBYPASSRLS`) role.
 
@@ -86,10 +86,12 @@ Implemented in `apps/api/refundos_api/services/refunds.py` and `apps/api/refundo
     3. Exact authorized amount and currency
     4. Durable `RefundDecisionRecord` and human `RefundApproval` (if required)
     5. Unused, unexpired `RefundAuthorization`
-  - Only after all checks pass does it invoke `RazorpayTestAdapter.create_refund` using the stable idempotency key `refund:{refund_request_id}`.
-- **Timeout & Restart-Safe Reconciliation:**
-  - Provider timeouts (`PaymentProviderTimeoutError`) mark the execution `reconciliation_required` with `reconciliation_status = 'pending'`.
-  - `reconcile_pending_refund_executions` queries `RazorpayTestAdapter.fetch_refund_status` to reconcile uncertain outcomes without blindly retrying with a new idempotency key.
+  - Only after all checks pass does it invoke `RazorpayTestAdapter.create_refund` with the stored execution key.
+- **Razorpay normal refunds**
+  - Send `POST /v1/payments/{payment_id}/refund` with integer currency subunits, `speed=normal` and `X-Refund-Idempotency`. The execution stores a deterministic key derived from the tenant, captured payment attempt and original request idempotency key. The body omits mutable notes. See [Razorpay normal refunds](https://razorpay.com/docs/api/refunds/create-normal/).
+  - A timeout, ambiguous response, conflict or server error keeps the balance reserved. Reconciliation looks up a known refund ID. Without an ID, only a protected execution can repeat its original request with the identical key and body. A rejection on replay does not prove that the original failed.
+  - Legacy uncertain executions without a provider ID used an unsupported header. Reconciliation flags them as `discrepancy` for manual review. It never sends a replacement key. A duplicate report also requires review. Check the original payment and refunds in the same Razorpay test account before any further action.
+  - Owners and admins can see sanitized hints in Operations. Error text, metadata and unknown fields are excluded. Historical HTTP 400 records cannot recover the missing reason. Previously failed requests stay failed. This change requires no schema migration, new secrets or refund replay.
   - `RazorpayTestAdapter` rejects `rzp_live_*` keys.
   - All critical transitions and financial operations emit `AuditLog` records.
 
