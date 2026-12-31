@@ -1,5 +1,6 @@
 "use client";
 
+import { currencyInput } from "../../../../../packages/ui/money";
 import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Container } from "@/components/Container";
@@ -18,14 +19,15 @@ export default function AdminProductsPage() {
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [sku, setSku] = useState("");
-  const [priceMinor, setPriceMinor] = useState("10000");
+  const [currency, setCurrency] = useState("INR");
+  const [price, setPrice] = useState("");
   const [stockQty, setStockQty] = useState("10");
   const [description, setDescription] = useState("");
   const [creating, setCreating] = useState(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
-  const [editPriceMinor, setEditPriceMinor] = useState("");
+  const [editPrice, setEditPrice] = useState("");
   const [editStockQty, setEditStockQty] = useState("");
   const [savingId, setSavingId] = useState<string | null>(null);
 
@@ -58,6 +60,11 @@ export default function AdminProductsPage() {
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
     if (!token) return;
+    const priceMinor = currencyInput(currency).toMinor(price);
+    if (priceMinor === null) {
+      setError(`Enter a valid price in ${currency}.`);
+      return;
+    }
     setCreating(true);
     setError(null);
     try {
@@ -68,8 +75,8 @@ export default function AdminProductsPage() {
           name: name.trim(),
           slug: slug.trim().toLowerCase(),
           sku: sku.trim() || null,
-          price_minor: Number.parseInt(priceMinor, 10) || 0,
-          currency: "INR",
+          price_minor: priceMinor,
+          currency,
           stock_quantity: Number.parseInt(stockQty, 10) || 0,
           description: description.trim() || null,
           is_active: true,
@@ -112,21 +119,26 @@ export default function AdminProductsPage() {
   const startEdit = (product: ProductResponse) => {
     setEditingId(product.id);
     setEditName(product.name);
-    setEditPriceMinor(String(product.price_minor));
+    setEditPrice(currencyInput(product.currency).fromMinor(product.price_minor));
     setEditStockQty(String(product.stock_quantity));
   };
 
-  const handleSaveEdit = async (productId: string) => {
+  const handleSaveEdit = async (product: ProductResponse) => {
     if (!token) return;
-    setSavingId(productId);
+    const priceMinor = currencyInput(product.currency).toMinor(editPrice);
+    if (priceMinor === null) {
+      setError(`Enter a valid price in ${product.currency}.`);
+      return;
+    }
+    setSavingId(product.id);
     setError(null);
     try {
-      await apiFetch<ProductResponse>(`/api/v1/products/${productId}`, {
+      await apiFetch<ProductResponse>(`/api/v1/products/${product.id}`, {
         method: "PATCH",
         token,
         body: JSON.stringify({
           name: editName.trim(),
-          price_minor: Number.parseInt(editPriceMinor, 10) || 0,
+          price_minor: priceMinor,
           stock_quantity: Number.parseInt(editStockQty, 10) || 0,
         }),
       });
@@ -203,15 +215,28 @@ export default function AdminProductsPage() {
                     onChange={(e) => setSku(e.target.value)}
                     className="rounded-md border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900"
                   />
-                  <input
-                    type="number"
-                    required
-                    min={0}
-                    placeholder="Price (minor units / paise)"
-                    value={priceMinor}
-                    onChange={(e) => setPriceMinor(e.target.value)}
-                    className="rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900"
-                  />
+                  <div className="flex gap-2">
+                    <select
+                      aria-label="Product currency"
+                      value={currency}
+                      onChange={(e) => setCurrency(e.target.value)}
+                      className="rounded-md border border-slate-300 px-2 text-sm text-slate-900"
+                    >
+                      <option value="INR">₹ INR</option>
+                      <option value="USD">$ USD</option>
+                    </select>
+                    <input
+                      type="number"
+                      required
+                      min={0}
+                      step={currencyInput(currency).step}
+                      aria-label={`Price (${currency})`}
+                      placeholder={`Price (${currency})`}
+                      value={price}
+                      onChange={(e) => setPrice(e.target.value)}
+                      className="min-w-0 flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                    />
+                  </div>
                   <input
                     type="number"
                     required
@@ -301,9 +326,11 @@ export default function AdminProductsPage() {
                                   <input
                                     type="number"
                                     min={0}
-                                    value={editPriceMinor}
+                                    step={currencyInput(product.currency).step}
+                                    aria-label={`Price (${product.currency})`}
+                                    value={editPrice}
                                     onChange={(e) =>
-                                      setEditPriceMinor(e.target.value)
+                                      setEditPrice(e.target.value)
                                     }
                                     className="w-24 rounded border border-slate-300 px-2 py-1 text-xs"
                                   />
@@ -348,7 +375,7 @@ export default function AdminProductsPage() {
                                         type="button"
                                         disabled={savingId === product.id}
                                         onClick={() =>
-                                          void handleSaveEdit(product.id)
+                                          void handleSaveEdit(product)
                                         }
                                         className="rounded border border-slate-300 bg-slate-900 px-2.5 py-1 text-xs font-medium text-white"
                                       >

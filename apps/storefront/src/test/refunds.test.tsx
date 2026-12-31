@@ -1,3 +1,4 @@
+import { currencyInput } from "../../../../packages/ui/money";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OrderRefundPanel } from "@/components/OrderRefundPanel";
@@ -73,7 +74,12 @@ describe("Storefront Phase 6 components and validation", () => {
     expect(screen.getByText("Succeeded")).toBeInTheDocument();
   });
 
-  it("loads refund eligibility and submits a refund request", async () => {
+  it.each([
+    ["INR", "", null],
+    ["INR", "1", 100],
+    ["USD", "1", 100],
+    ["USD", "1.15", 115],
+  ] as const)("submits a %s refund for '%s'", async (currency, input, expected) => {
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(
@@ -84,7 +90,7 @@ describe("Storefront Phase 6 components and validation", () => {
             eligible: true,
             calculated_amount_minor: 118000,
             remaining_refundable_minor: 118000,
-            currency: "INR",
+            currency,
             requires_human_approval: false,
             risk_score: 0,
             risk_signals: [],
@@ -107,7 +113,7 @@ describe("Storefront Phase 6 components and validation", () => {
             policy_version: 1,
             requested_amount_minor: null,
             approved_amount_minor: 118000,
-            currency: "INR",
+            currency,
             reason: "Damaged on arrival",
             evidence: {},
             status: "approved",
@@ -126,7 +132,7 @@ describe("Storefront Phase 6 components and validation", () => {
       <OrderRefundPanel
         tenantSlug="acme-store"
         token="test-jwt"
-        order={mockOrder}
+        order={{ ...mockOrder, currency }}
       />,
     );
 
@@ -136,6 +142,9 @@ describe("Storefront Phase 6 components and validation", () => {
       ).toBeInTheDocument();
     });
 
+    fireEvent.change(screen.getByLabelText(`Requested Amount in ${currency}`, { exact: false }), {
+      target: { value: input },
+    });
     const reasonInput = screen.getByLabelText(/Refund Reason/i);
     fireEvent.change(reasonInput, { target: { value: "Damaged on arrival" } });
     fireEvent.click(
@@ -148,5 +157,18 @@ describe("Storefront Phase 6 components and validation", () => {
       ).toBeInTheDocument();
     });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toMatchObject({
+      currency,
+      requested_amount_minor: expected,
+    });
   });
+});
+
+it.each(["INR", "USD"])("round-trips product prices in %s", (currency) => {
+  const money = currencyInput(currency);
+  expect(money.toMinor("1")).toBe(100);
+  expect(money.fromMinor(115)).toBe("1.15");
+  expect(money.toMinor(money.fromMinor(115))).toBe(115);
+  expect(money.toMinor("1.001")).toBeNull();
+  expect(money.toMinor("-1")).toBeNull();
 });
