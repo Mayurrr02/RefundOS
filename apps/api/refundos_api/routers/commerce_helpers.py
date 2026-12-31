@@ -12,19 +12,26 @@ from refundos_shared_schemas import (
     PaymentAttemptResponse,
     ProductResponse,
 )
+from refundos_shared_schemas.tenants import StoreProfile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
-def calculate_order_totals(subtotal_minor: int) -> tuple[int, int, int]:
+def calculate_order_totals(
+    subtotal_minor: int, store: StoreProfile | None = None
+) -> tuple[int, int, int]:
     """Compute (tax_minor, shipping_minor, total_minor) using integer minor-unit math.
 
+    Legacy stores without a profile retain the following defaults.
     - Tax: 18% GST rounded down to integer minor units.
     - Shipping: Free (0) for subtotals >= 100000 minor units (INR 1,000) or empty,
       otherwise 5000 minor units (INR 50).
     """
-    tax_minor = (subtotal_minor * 18) // 100
-    shipping_minor = 0 if subtotal_minor >= 100_000 or subtotal_minor == 0 else 5_000
+    if store is None:
+        store = StoreProfile(tax_bps=1800, shipping_minor=5000, free_shipping_minor=100000)
+    tax_minor = (subtotal_minor * store.tax_bps) // 10000
+    free = store.free_shipping_minor is not None and subtotal_minor >= store.free_shipping_minor
+    shipping_minor = 0 if free or subtotal_minor == 0 else store.shipping_minor
     total_minor = subtotal_minor + tax_minor + shipping_minor
     return tax_minor, shipping_minor, total_minor
 

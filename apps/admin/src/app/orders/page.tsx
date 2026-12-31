@@ -116,7 +116,7 @@ export default function AdminOrdersPage() {
                             {formatMoney(order.total_minor, order.currency)}
                           </td>
                           <td className="py-3 pr-4 text-xs text-slate-500">
-                            {new Date(order.created_at).toLocaleString()}
+                            {new Date(order.created_at).toLocaleString(undefined,{timeZone: currentTenant?.store?.time_zone, timeZoneName:"short"})}
                           </td>
                           <td className="py-3 text-right">
                             <Link

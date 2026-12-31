@@ -254,3 +254,46 @@ async def test_razorpay_create_refund_and_timeout_handling() -> None:
                 currency="INR",
                 idempotency_key="refund_test_3",
             )
+
+
+def test_media_gate_uses_stored_files_not_claims() -> None:
+    base = _base_input(evidence_provided=True)
+    policy = base.policy.model_copy(update={"require_photo": True, "require_video": True})
+    for types, missing in [
+        ((), 2),
+        (("image/png",), 1),
+        (("video/mp4",), 1),
+        (("application/pdf",), 2),
+        (("image/jpeg", "video/mp4"), 0),
+    ]:
+        result = evaluate_refund_policy(
+            base.model_copy(update={"policy": policy, "uploaded_types": types})
+        )
+        if missing:
+            assert result.outcome == RefundPolicyOutcome.NEEDS_INFORMATION
+            assert len(result.reasons) == missing
+        else:
+            assert result.outcome == RefundPolicyOutcome.AWAITING_HUMAN_APPROVAL
+
+
+def test_store_profile_and_minor_units() -> None:
+    from refundos_api.routers.commerce_helpers import calculate_order_totals
+    from refundos_api.routers.refunds import matches_header
+    from refundos_shared_schemas.tenants import StoreProfile
+
+    store = StoreProfile(
+        currency="jpy",
+        time_zone="Asia/Tokyo",
+        tax_bps=1000,
+        shipping_minor=400,
+        free_shipping_minor=2000,
+    )
+    assert store.currency == "JPY"
+    assert calculate_order_totals(1999, store) == (199, 400, 2598)
+    assert calculate_order_totals(2000, store) == (200, 0, 2200)
+    assert calculate_order_totals(2000) == (360, 5000, 7360)
+    for invalid in [{"currency": "ZZZ"}, {"time_zone": "Not/AZone"}, {"tax_bps": -1}]:
+        with pytest.raises(ValueError):
+            StoreProfile.model_validate(invalid)
+    assert matches_header(b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00", "video/mp4")
+    assert not matches_header(b"wrong", "video/mp4")

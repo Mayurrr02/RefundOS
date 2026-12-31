@@ -29,6 +29,8 @@ export default function AdminHomePage() {
   const handleCreateTenant = async (e: FormEvent) => {
     e.preventDefault();
     if (!token) return;
+    const fieldsForm = e.currentTarget as HTMLFormElement;
+    const fields = new FormData(fieldsForm);
     setCreating(true);
     setError(null);
     try {
@@ -38,11 +40,19 @@ export default function AdminHomePage() {
           method: "POST",
           token,
           body: JSON.stringify({
+            store: {currency: fields.get("currency"),time_zone:fields.get("zone"),
+              tax_bps:Math.round(Number(fields.get("tax"))*100),
+              shipping_minor:Number(fields.get("shipping")),
+              free_shipping_minor:fields.get("free") ? Number(fields.get("free")) : null},
+            auto_refund_threshold_minor:Number(fields.get("threshold")),
+            return_window_days:Number(fields.get("days")),
+            require_photo:fields.has("photo"),require_video:fields.has("video"),
             name: tenantName.trim(),
             slug: tenantSlug.trim().toLowerCase(),
           }),
         },
       );
+      fieldsForm.reset();
       setTenantName("");
       setTenantSlug("");
       await switchTenant(created.tenant.id);
@@ -168,11 +178,11 @@ export default function AdminHomePage() {
 
               <section className="rounded-lg border border-slate-200 bg-white p-6 shadow-xs">
                 <h2 className="text-sm font-semibold text-slate-900">
-                  Create New Tenant
+                  Set up a store
                 </h2>
                 <form
                   onSubmit={(e) => void handleCreateTenant(e)}
-                  className="mt-4 grid gap-3 sm:grid-cols-3"
+                  className="mt-4 grid gap-3 sm:grid-cols-2"
                 >
                   <input
                     type="text"
@@ -193,6 +203,28 @@ export default function AdminHomePage() {
                     onChange={(e) => setTenantSlug(e.target.value)}
                     className="rounded-md border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900"
                   />
+                  <fieldset className="col-span-full grid gap-3 sm:grid-cols-2 lg:grid-cols-3 text-sm text-slate-700">
+                    <legend className="mb-2 font-semibold">Store settings</legend>
+                    <label>Currency
+                      <input list="store-currencies" name="currency" required pattern="[A-Za-z]{3}" defaultValue="INR" className="block w-full rounded-md border p-2 uppercase" />
+                    </label>
+                    <datalist id="store-currencies">
+                      {["INR","GBP","AED","USD","EUR","CAD","JPY","KWD","SGD","AUD","NZD","SAR"].map(code => <option value={code} key={code}/>)}
+                    </datalist>
+                    <label>Time zone
+                      <input list="store-zones" name="zone" required defaultValue={Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"} className="block w-full rounded-md border p-2" />
+                    </label>
+                    <datalist id="store-zones">
+                      {["UTC","Asia/Kolkata","Asia/Dubai","Europe/London","Europe/Paris","America/New_York","America/Los_Angeles","Asia/Tokyo","Australia/Sydney"].map(zone => <option value={zone} key={zone}/>)}
+                    </datalist>
+                    <p className="col-span-full text-xs">Use a three-letter currency code and an IANA zone such as Europe/London. Enter money in minor units (100 USD cents = $1, 100 JPY = ¥100). Set tax and shipping for your store.</p>
+                    {([["tax","Flat tax (%)",0],["shipping","Shipping fee",0],["free","Free shipping from",""],["days","Return window (days)",30],["threshold","Auto-refund limit",0]] as const).map(([name,label,value])=>(
+                      <label key={name}>{label}<input type="number" name={name} min="0" step={name==="tax"?0.01:1} max={name==="tax"?100:name==="days"?365:undefined} required={name!=="free"} defaultValue={value} className="block w-full rounded-md border p-2" /></label>
+                    ))}
+                    <p className="col-span-full text-xs">Zero disables automatic refunds. Required uploads always go to a reviewer. Leave the free shipping threshold blank to charge the fee on all orders.</p>
+                    <label><input name="photo" type="checkbox" /> Require photo</label>
+                    <label><input name="video" type="checkbox" /> Require MP4 video</label>
+                  </fieldset>
                   <button
                     type="submit"
                     disabled={creating}

@@ -303,6 +303,8 @@ async def svc_check_refund_eligibility(
                 version=policy.version,
                 auto_refund_threshold_minor=policy.auto_refund_threshold_minor,
                 return_window_days=policy.return_window_days,
+                require_photo=policy.require_photo,
+                require_video=policy.require_video,
                 require_evidence_above_minor=policy.require_evidence_above_minor,
                 refund_tax_proportionally=policy.refund_tax_proportionally,
                 refund_shipping=policy.refund_shipping,
@@ -381,7 +383,7 @@ async def svc_create_refund_request(
         requested_amount_minor=inp.requested_amount_minor,
         currency=inp.currency,
         reason=inp.reason.strip(),
-        evidence=dict(inp.evidence),
+        evidence={k: v for k, v in inp.evidence.items() if k != "files"},
         status=RefundRequestStatus.SUBMITTED.value,
         idempotency_key=inp.idempotency_key,
     )
@@ -523,7 +525,7 @@ async def svc_submit_refund_information(
         )
 
     merged = dict(req.evidence or {})
-    merged.update(inp.evidence)
+    merged.update({k: v for k, v in inp.evidence.items() if k != "files"})
     if inp.note:
         merged["note"] = inp.note
     req.evidence = merged

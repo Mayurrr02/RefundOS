@@ -8,6 +8,30 @@ RefundOS automates genuine return, cancellation, and refund requests using a con
 
 ---
 
+## Merchant onboarding and evidence (local upgrade)
+
+Apply Alembic revision `0006_evidence` before running the updated API or MCP service. Back up evidence before downgrading because the downgrade removes file data. Older metadata-only uploads cannot be recovered from checksums.
+
+In Admin, choose **Set up a store**. Set a single catalog currency, IANA time zone, flat tax percentage, shipping fee and optional free-shipping threshold. Money inputs use minor units. The form starts with zero tax, shipping and automatic approval. Review all values before creating the store. Admin order and operations timestamps use the configured zone. The storefront and reviewer interfaces display currency using the viewer's locale.
+
+Example request for `POST /api/v1/tenants` using a fictional store and sample settings
+
+```json
+{
+  "name": "Sample Home",
+  "slug": "sample-home",
+  "store": {"currency": "GBP", "time_zone": "Europe/London", "tax_bps": 0, "shipping_minor": 450, "free_shipping_minor": 7500},
+  "return_window_days": 30,
+  "auto_refund_threshold_minor": 0,
+  "require_photo": true,
+  "require_video": false
+}
+```
+
+Legacy requests without a store profile retain the historical INR defaults. No foreign exchange, jurisdiction-specific tax calculations or additional live payment gateways are included. The return window still uses order creation time. Delivery-based deadlines require a delivery event source.
+
+When a store requires photos or video, only saved uploads count. Missing files keep the case open. A human must verify the completed evidence before approval. Uploads accept JPEG, PNG, WebP and PDF up to 5 MiB or MP4 up to 25 MiB, with eight distinct files per request. PostgreSQL stores the bytes under tenant RLS. Header checks do not validate the content or prove an unboxing recording is continuous. Before accepting real customer media, validate tenant isolation in staging, configure retention and scanning, and size database and proxy limits for this workload.
+
 ## Architecture & Stack
 
 - **Backend API:** Python, FastAPI, Pydantic Settings, SQLAlchemy 2.x (async / `asyncpg`), Alembic

@@ -6,7 +6,7 @@ from pathlib import PurePath
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Response, UploadFile, status
 from refundos_database import (
     AuditLog,
     Customer,
@@ -33,6 +33,7 @@ from refundos_database import (
     can_transition_refund_request,
     set_tenant_rls_context,
 )
+from refundos_database.models.refund import EvidenceFile
 from refundos_shared_schemas import (
     ApprovalCaseDetailResponse,
     ApprovalCustomerSummary,
@@ -90,9 +91,25 @@ _STAFF_READ_ROLES = (
     MembershipRole.REFUND_REVIEWER.value,
 )
 _ALLOWED_EVIDENCE_MIME_TYPES = frozenset(
-    {"image/jpeg", "image/png", "image/webp", "application/pdf"}
+    {"image/jpeg", "image/png", "image/webp", "application/pdf", "video/mp4"}
 )
-_MAX_EVIDENCE_BYTES = 5 * 1024 * 1024  # 5 MB
+
+
+def matches_header(data: bytes, mime: str) -> bool:
+    if mime == "image/webp":
+        return data.startswith(b"RIFF") and data[8:12] == b"WEBP"
+    if mime == "video/mp4":
+        return (
+            len(data) >= 16
+            and data[4:8] == b"ftyp"
+            and data[8:12] in {b"isom", b"iso2", b"mp41", b"mp42", b"avc1", b"M4V "}
+        )
+    signatures = {
+        "image/png": b"\x89PNG\r\n\x1a\n",
+        "image/jpeg": b"\xff\xd8\xff",
+        "application/pdf": b"%PDF-",
+    }
+    return mime in signatures and data.startswith(signatures[mime])
 
 
 # ---------------------------------------------------------------------------
@@ -337,7 +354,7 @@ async def create_refund_request(
             requested_amount_minor=payload.requested_amount_minor,
             currency=payload.currency,
             reason=payload.reason.strip(),
-            evidence=dict(payload.evidence),
+            evidence={k: v for k, v in payload.evidence.items() if k != "files"},
             status=RefundRequestStatus.SUBMITTED.value,
             idempotency_key=payload.idempotency_key,
         )
@@ -461,7 +478,7 @@ async def submit_refund_information(
             )
 
         merged_evidence = dict(req.evidence or {})
-        merged_evidence.update(payload.evidence)
+        merged_evidence.update({k: v for k, v in payload.evidence.items() if k != "files"})
         if payload.note:
             merged_evidence["note"] = payload.note
         req.evidence = merged_evidence
@@ -496,32 +513,40 @@ async def upload_refund_evidence(
     file: Annotated[UploadFile, File()],
     note: Annotated[str | None, Form()] = None,
 ) -> RefundRequestResponse:
-    """Validate MIME type and size (<= 5 MB), attach safe metadata, and re-evaluate if needed."""
+    """Validate header and size, store private evidence, and re-evaluate if needed."""
     content_type = (file.content_type or "").strip().lower()
     if content_type not in _ALLOWED_EVIDENCE_MIME_TYPES:
         raise AppError(
             code="invalid_evidence_type",
             message=(
                 "Unsupported file type. Allowed types: image/jpeg, image/png, "
-                "image/webp, application/pdf"
+                "image/webp, application/pdf, video/mp4"
             ),
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
 
-    raw_bytes = await file.read(_MAX_EVIDENCE_BYTES + 1)
+    limit_mb = 25 if content_type == "video/mp4" else 5
+    limit = limit_mb * 1024 * 1024
+    raw_bytes = await file.read(limit + 1)
     if len(raw_bytes) == 0:
         raise AppError(
             code="empty_evidence_file",
             message="Evidence file must not be empty",
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
-    if len(raw_bytes) > _MAX_EVIDENCE_BYTES:
+    if len(raw_bytes) > limit:
         raise AppError(
             code="evidence_file_too_large",
-            message="Evidence file exceeds maximum allowed size of 5 MB",
+            message=f"Evidence file exceeds maximum allowed size of {limit_mb} MB",
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
 
+    if not matches_header(raw_bytes, content_type):
+        raise AppError(
+            code="invalid_evidence_header",
+            message="The file header does not match its type.",
+            status_code=422,
+        )
     safe_filename = PurePath(file.filename or "evidence").name[:120]
     digest = hashlib.sha256(raw_bytes).hexdigest()
 
@@ -559,8 +584,36 @@ async def upload_refund_evidence(
 
         evidence_dict = dict(req.evidence or {})
         files = list(evidence_dict.get("files") or [])
+        digests = set(
+            await session.scalars(
+                select(EvidenceFile.digest).where(EvidenceFile.request_id == req.id)
+            )
+        )
+        if digest in digests:
+            raise AppError(
+                code="duplicate_evidence", message="This file is already attached.", status_code=409
+            )
+        if len(digests) >= 8:
+            raise AppError(
+                code="evidence_limit",
+                message="A request can contain up to eight files.",
+                status_code=422,
+            )
+        file_id = uuid4()
+        session.add(
+            EvidenceFile(
+                id=file_id,
+                tenant_id=tenant_id,
+                request_id=req.id,
+                digest=digest,
+                content_type=content_type,
+                data=raw_bytes,
+            )
+        )
+        await session.flush()
         files.append(
             {
+                "file_id": str(file_id),
                 "filename": safe_filename,
                 "content_type": content_type,
                 "size_bytes": len(raw_bytes),
@@ -724,6 +777,14 @@ async def update_refund_policy(
         next_version = current.version + 1
         await session.flush()
 
+    if current:
+        # Older clients omit media flags and currency-specific thresholds.
+        retained = {
+            key: getattr(current, key)
+            for key in ("require_photo", "require_video", "auto_refund_threshold_minor")
+            if key not in payload.model_fields_set
+        }
+        payload = payload.model_copy(update=retained)
     new_policy = RefundPolicy(
         id=uuid4(),
         tenant_id=tenant_ctx.tenant_id,
@@ -731,6 +792,8 @@ async def update_refund_policy(
         is_active=True,
         auto_refund_threshold_minor=payload.auto_refund_threshold_minor,
         return_window_days=payload.return_window_days,
+        require_photo=payload.require_photo,
+        require_video=payload.require_video,
         require_evidence_above_minor=payload.require_evidence_above_minor,
         refund_tax_proportionally=payload.refund_tax_proportionally,
         refund_shipping=payload.refund_shipping,
@@ -1256,3 +1319,34 @@ async def reject_ticket(
         )
     await session.refresh(req)
     return await load_refund_request_response(session, req)
+
+
+@reviewer_ticket_router.get("/{request_id}/evidence/{file_id}")
+async def download_evidence(
+    request_id: UUID,
+    file_id: UUID,
+    ctx_and_session: Annotated[
+        tuple[TenantContext, AsyncSession], Depends(require_tenant_roles(*_REVIEWER_ROLES))
+    ],
+) -> Response:
+    """Download only attachments belonging to this tenant and ticket."""
+    ctx, session = ctx_and_session
+    attachment = await session.scalar(
+        select(EvidenceFile).where(
+            EvidenceFile.id == file_id,
+            EvidenceFile.request_id == request_id,
+            EvidenceFile.tenant_id == ctx.tenant_id,
+        )
+    )
+    if attachment is None:
+        raise AppError(code="evidence_not_found", message="Evidence unavailable", status_code=404)
+    extension = attachment.content_type.split("/")[-1]
+    return Response(
+        attachment.data,
+        media_type="application/octet-stream",
+        headers={
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": f'attachment; filename="{file_id}.{extension}"',
+        },
+    )

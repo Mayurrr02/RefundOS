@@ -435,7 +435,7 @@ export default function AdminOperationsPage() {
                                   )}
                                 </td>
                                 <td className="py-3 text-slate-500">
-                                  {new Date(item.updated_at).toLocaleString()}
+                                  {new Date(item.updated_at).toLocaleString(undefined,{timeZone: currentTenant?.store?.time_zone, timeZoneName:"short"})}
                                 </td>
                               </tr>
                             );

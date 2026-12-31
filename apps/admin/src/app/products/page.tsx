@@ -19,7 +19,8 @@ export default function AdminProductsPage() {
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [sku, setSku] = useState("");
-  const [currency, setCurrency] = useState("INR");
+  const [fallbackCurrency, setCurrency] = useState("INR");
+  const currency = currentTenant?.store?.currency ?? fallbackCurrency;
   const [price, setPrice] = useState("");
   const [stockQty, setStockQty] = useState("10");
   const [description, setDescription] = useState("");
@@ -85,6 +86,7 @@ export default function AdminProductsPage() {
       setName("");
       setSlug("");
       setSku("");
+      setPrice("");
       setDescription("");
       await loadProducts();
     } catch (err) {
@@ -216,15 +218,17 @@ export default function AdminProductsPage() {
                     className="rounded-md border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900"
                   />
                   <div className="flex gap-2">
-                    <select
-                      aria-label="Product currency"
-                      value={currency}
-                      onChange={(e) => setCurrency(e.target.value)}
-                      className="rounded-md border border-slate-300 px-2 text-sm text-slate-900"
-                    >
-                      <option value="INR">₹ INR</option>
-                      <option value="USD">$ USD</option>
-                    </select>
+                    {!currentTenant.store?.currency && (
+                      <select
+                        aria-label="Product currency"
+                        value={currency}
+                        onChange={(e) => setCurrency(e.target.value)}
+                        className="rounded-md border border-slate-300 px-2 text-sm text-slate-900"
+                      >
+                        <option value="INR">₹ INR</option>
+                        <option value="USD">$ USD</option>
+                      </select>
+                    )}
                     <input
                       type="number"
                       required

@@ -16,6 +16,7 @@ export interface TokenResponse {
 }
 
 export interface TenantResponse {
+  store?: {currency:string;time_zone:string} | null;
   id: string;
   name: string;
   slug: string;
@@ -186,14 +187,11 @@ export interface ObservabilityResponse {
 }
 
 export function formatMoney(minorUnits: number, currency = "INR"): string {
-  const major = minorUnits / 100;
   try {
-    return new Intl.NumberFormat("en-IN", {
-      style: "currency",
-      currency,
-      minimumFractionDigits: 2,
-    }).format(major);
+    const formatter = new Intl.NumberFormat(undefined, {style:"currency", currency});
+    const digits = formatter.resolvedOptions().maximumFractionDigits ?? 2;
+    return formatter.format(minorUnits / 10 ** digits);
   } catch {
-    return `${currency} ${major.toFixed(2)}`;
+    return `${currency} ${minorUnits} minor units`;
   }
 }

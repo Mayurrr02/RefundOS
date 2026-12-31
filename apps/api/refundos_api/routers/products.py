@@ -4,7 +4,7 @@ from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, status
-from refundos_database import AuditLog, MembershipRole, Product
+from refundos_database import AuditLog, MembershipRole, Product, Tenant
 from refundos_shared_schemas import ProductCreateRequest, ProductResponse, ProductUpdateRequest
 from refundos_tenant_context import TenantContext
 from sqlalchemy import select
@@ -52,6 +52,14 @@ async def create_product(
 ) -> ProductResponse:
     """Create a new product in the active tenant catalog."""
     tenant_ctx, session = ctx_and_session
+    settings = await session.scalar(
+        select(Tenant.settings).where(Tenant.id == tenant_ctx.tenant_id)
+    )
+    store = (settings or {}).get("store")
+    if store and store["currency"] != payload.currency:
+        raise AppError(
+            code="currency_mismatch", message="Use the configured store currency", status_code=422
+        )
     product = Product(
         id=uuid4(),
         tenant_id=tenant_ctx.tenant_id,

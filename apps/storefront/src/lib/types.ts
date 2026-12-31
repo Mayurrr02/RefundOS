@@ -233,6 +233,7 @@ export const ALLOWED_EVIDENCE_MIME_TYPES = [
   "image/png",
   "image/webp",
   "application/pdf",
+  "video/mp4",
 ] as const;
 
 export const MAX_EVIDENCE_SIZE_BYTES = 5 * 1024 * 1024;
@@ -241,6 +242,7 @@ export function validateEvidenceFile(file: File): string | null {
   if (file.size <= 0) {
     return "Evidence file must not be empty.";
   }
+  if (file.type === "video/mp4") return file.size > 25 * 1024 * 1024 ? "Video exceeds the 25 MB maximum size." : null;
   if (file.size > MAX_EVIDENCE_SIZE_BYTES) {
     return "Evidence file exceeds the 5 MB maximum size.";
   }
@@ -249,7 +251,7 @@ export function validateEvidenceFile(file: File): string | null {
       file.type as (typeof ALLOWED_EVIDENCE_MIME_TYPES)[number],
     )
   ) {
-    return "Unsupported file type. Allowed: JPEG, PNG, WebP, or PDF.";
+    return "Unsupported file type. Allowed: JPEG, PNG, WebP, PDF or MP4.";
   }
   return null;
 }
@@ -301,14 +303,11 @@ export const REFUND_STATUS_META: Record<
 };
 
 export function formatMoney(minorUnits: number, currency = "INR"): string {
-  const major = minorUnits / 100;
   try {
-    return new Intl.NumberFormat("en-IN", {
-      style: "currency",
-      currency,
-      minimumFractionDigits: 2,
-    }).format(major);
+    const formatter = new Intl.NumberFormat(undefined, {style:"currency", currency});
+    const digits = formatter.resolvedOptions().maximumFractionDigits ?? 2;
+    return formatter.format(minorUnits / 10 ** digits);
   } catch {
-    return `${currency} ${major.toFixed(2)}`;
+    return `${currency} ${minorUnits} minor units`;
   }
 }
