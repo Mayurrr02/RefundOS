@@ -18,10 +18,13 @@ from refundos_api.services.refunds import (
     execute_authorized_refund,
     get_active_refund_policy,
     load_refund_request_response,
+    load_refund_request_responses,
     preview_refund_eligibility,
     reconcile_pending_refund_executions,
+    returned_quantities,
     serialize_refund_policy,
     serialize_return_request,
+    serialize_return_requests,
 )
 
 __all__ = [
@@ -37,9 +40,12 @@ __all__ = [
     "get_active_refund_policy",
     "list_operations_refunds",
     "load_refund_request_response",
+    "load_refund_request_responses",
     "preview_refund_eligibility",
     "process_notification_outbox",
     "reconcile_pending_refund_executions",
+    "returned_quantities",
     "serialize_refund_policy",
     "serialize_return_request",
+    "serialize_return_requests",
 ]

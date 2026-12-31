@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import pytest
@@ -263,22 +264,40 @@ def test_phase6_customer_evidence_eligibility_timeline_and_separated_approval_ex
             },
         )
         assert ret.status_code == 201
+        repeated_return = client.post(
+            f"/api/v1/storefront/{tenant_slug}/returns",
+            headers=cust_h,
+            json=json.loads(ret.request.content),
+        )
+        assert repeated_return.status_code == 400
+        preview = f"/api/v1/storefront/{tenant_slug}/orders/{order1_id}/refund-eligibility"
+        for invalid in (0, -1, 2**31):
+            response = client.get(
+                preview, headers=cust_h, params={"requested_amount_minor": invalid}
+            )
+            assert response.status_code == 422
+        unknown = client.get(preview, headers=cust_h, params={"return_request_id": str(uuid4())})
+        assert unknown.status_code == 404
         ret_list = client.get(f"/api/v1/storefront/{tenant_slug}/returns", headers=cust_h)
         assert ret_list.status_code == 200
         assert len(ret_list.json()) == 1
 
         # 3. Create refund request -> needs_information
-        ref1 = client.post(
-            f"/api/v1/storefront/{tenant_slug}/refund-requests",
-            headers=cust_h,
-            json={
-                "order_id": order1_id,
-                "return_request_id": ret.json()["id"],
-                "currency": "INR",
-                "reason": "Dead pixels",
-                "idempotency_key": f"p6-r1-{suffix}",
-            },
-        )
+        refunds = f"/api/v1/storefront/{tenant_slug}/refund-requests"
+        original = {
+            "order_id": order1_id,
+            "return_request_id": ret.json()["id"],
+            "currency": "INR",
+            "reason": "Dead pixels",
+            "idempotency_key": f"p6-r1-{suffix}",
+        }
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            attempts = [
+                pool.submit(client.post, refunds, headers=cust_h, json=original) for _ in range(2)
+            ]
+            ref1, retry = [attempt.result() for attempt in attempts]
+        assert retry.status_code == 201
+        assert retry.json() == ref1.json()
         assert ref1.status_code == 201
         ref1_id = ref1.json()["id"]
         assert ref1.json()["status"] == "needs_information"
@@ -378,6 +397,21 @@ def test_phase6_customer_evidence_eligibility_timeline_and_separated_approval_ex
         assert executed.json()["status"] == "succeeded"
         assert adapter.refund_calls == 1
 
+        history = client.get(refunds, headers=cust_h)
+        assert history.status_code == 200
+        assert history.json() == [executed.json()]
+        replay = client.post(refunds, headers=cust_h, json=original)
+        assert replay.json() == executed.json()
+        changed = client.post(
+            refunds, headers=cust_h, json={**original, "requested_amount_minor": 1}
+        )
+        assert changed.status_code == 409
+        reused = client.post(
+            refunds, headers=cust_h, json={**original, "idempotency_key": f"reuse-{suffix}"}
+        )
+        assert reused.status_code == 409
+        assert adapter.refund_calls == 1
+
         # Second execute -> 409
         assert (
             client.post(
@@ -407,3 +441,6 @@ def test_phase6_customer_evidence_eligibility_timeline_and_separated_approval_ex
         )
         assert cancelled.status_code == 200
         assert cancelled.json()["status"] == "cancelled"
+
+        history = client.get(refunds, headers=cust_h)
+        assert history.json() == [cancelled.json(), executed.json()]

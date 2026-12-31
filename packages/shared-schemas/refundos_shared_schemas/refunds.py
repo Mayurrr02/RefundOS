@@ -107,7 +107,7 @@ class RefundRequestCreateRequest(BaseModel):
 
     order_id: UUID
     return_request_id: UUID | None = None
-    requested_amount_minor: int | None = Field(default=None, gt=0)
+    requested_amount_minor: int | None = Field(default=None, gt=0, le=2_147_483_647, strict=True)
     currency: str = Field(default="INR", min_length=3, max_length=3)
     reason: str = Field(min_length=3, max_length=2000)
     evidence: dict[str, Any] = Field(default_factory=dict)
