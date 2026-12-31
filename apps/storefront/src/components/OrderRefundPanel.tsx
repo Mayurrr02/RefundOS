@@ -1,5 +1,6 @@
 "use client";
 
+import { currencyInput } from "../../../../packages/ui/money";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { apiFetch, ApiError } from "@/lib/api";
@@ -36,7 +37,8 @@ export function OrderRefundPanel({
 
   const [activeForm, setActiveForm] = useState<"refund" | "return">("refund");
   const [refundReason, setRefundReason] = useState("");
-  const [requestedAmountMinor, setRequestedAmountMinor] = useState("");
+  const money = currencyInput(order.currency);
+  const [requestedAmount, setRequestedAmount] = useState("");
   const [idempotencyKey] = useState(makeIdempotencyKey);
   const [submittingRefund, setSubmittingRefund] = useState(false);
   const [createdRefund, setCreatedRefund] =
@@ -96,10 +98,10 @@ export function OrderRefundPanel({
     }
 
     let amountMinor: number | null = null;
-    if (requestedAmountMinor.trim()) {
-      const parsed = Number.parseInt(requestedAmountMinor.trim(), 10);
-      if (!Number.isFinite(parsed) || parsed <= 0) {
-        setActionError("Requested amount must be a positive integer (paise).");
+    if (requestedAmount.trim()) {
+      const parsed = money.toMinor(requestedAmount.trim());
+      if (parsed === null || parsed <= 0) {
+        setActionError(`Enter a positive amount in ${order.currency}.`);
         return;
       }
       amountMinor = parsed;
@@ -125,7 +127,7 @@ export function OrderRefundPanel({
       );
       setCreatedRefund(res);
       setRefundReason("");
-      setRequestedAmountMinor("");
+      setRequestedAmount("");
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setSessionExpired(true);
@@ -345,19 +347,20 @@ export function OrderRefundPanel({
             </div>
             <div>
               <label
-                htmlFor="refund-amount-minor"
+                htmlFor="refund-amount"
                 className="block text-xs font-medium text-slate-700"
               >
-                Requested Amount in Minor Units / Paise (optional — leave blank
+                Requested Amount in {order.currency} (optional — leave blank
                 for full eligible amount)
               </label>
               <input
-                id="refund-amount-minor"
+                id="refund-amount"
                 type="number"
-                min={1}
-                placeholder="e.g. 50000 for INR 500.00"
-                value={requestedAmountMinor}
-                onChange={(e) => setRequestedAmountMinor(e.target.value)}
+                min={money.step}
+                step={money.step}
+                placeholder={`Amount (${order.currency})`}
+                value={requestedAmount}
+                onChange={(e) => setRequestedAmount(e.target.value)}
                 className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 sm:w-72"
               />
             </div>
