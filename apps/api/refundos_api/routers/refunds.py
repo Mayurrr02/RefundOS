@@ -7,6 +7,7 @@ from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile, status
+from redis.asyncio import Redis
 from refundos_database import (
     AuditLog,
     Customer,
@@ -57,9 +58,9 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from refundos_api.auth import get_current_user, require_tenant_roles
-from refundos_api.dependencies import get_db_session, get_payment_adapter
+from refundos_api.dependencies import get_db_session, get_payment_adapter, get_redis_client
 from refundos_api.errors import AppError
-from refundos_api.payments import PaymentProviderAdapter
+from refundos_api.payments import PaymentProviderAdapter, PaymentProviderError
 from refundos_api.routers.storefront import (
     _get_or_provision_customer,
     _resolve_active_tenant_id,
@@ -79,6 +80,7 @@ from refundos_api.services import (
     serialize_return_request,
     serialize_return_requests,
 )
+from refundos_api.services.refund_sync import settle_refund
 
 storefront_refund_router = APIRouter(
     prefix="/storefront/{tenant_slug}",
@@ -1406,3 +1408,86 @@ async def download_evidence(
             "Content-Disposition": f'attachment; filename="{file_id}.{extension}"',
         },
     )
+
+
+@storefront_refund_router.post("/refund-requests/{request_id}/sync")
+async def sync_customer_refund(
+    tenant_slug: str,
+    request_id: UUID,
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    payment_adapter: Annotated[PaymentProviderAdapter, Depends(get_payment_adapter)],
+    redis: Annotated[Redis, Depends(get_redis_client)],
+) -> dict[str, str]:
+    """Look up an existing provider refund. Never authorize, create or retry a payment."""
+    async with session.begin():
+        tenant_id = await _resolve_active_tenant_id(session, tenant_slug)
+        await set_tenant_rls_context(session, tenant_id)
+        row = (
+            await session.execute(
+                select(
+                    RefundRequest.status,
+                    RefundExecution.provider_refund_id,
+                    PaymentAttempt.provider_payment_id,
+                )
+                .join(Customer, Customer.id == RefundRequest.customer_id)
+                .outerjoin(
+                    RefundExecution,
+                    (RefundExecution.refund_request_id == RefundRequest.id)
+                    & (RefundExecution.provider == "razorpay")
+                    & (RefundExecution.reconciliation_status == "pending"),
+                )
+                .outerjoin(
+                    PaymentAttempt,
+                    (PaymentAttempt.id == RefundExecution.payment_attempt_id)
+                    & (PaymentAttempt.provider == "razorpay"),
+                )
+                .where(
+                    RefundRequest.id == request_id,
+                    RefundRequest.tenant_id == tenant_id,
+                    Customer.user_id == user.id,
+                )
+            )
+        ).one_or_none()
+        if row is None:
+            raise AppError(
+                code="refund_request_not_found", message="Refund request not found", status_code=404
+            )
+        current, refund_id, payment_id = row
+
+    # Release the DB connection before contacting Razorpay. Throttle across tabs and workers.
+    if (
+        current not in ("processing", "reconciliation_required")
+        or not payment_id
+        or not refund_id
+        or payment_adapter.provider_name != "razorpay"
+        or not await redis.set(f"refund-sync:{tenant_id}:{request_id}", "1", nx=True, ex=25)
+    ):
+        return {"status": current}
+    try:
+        result = await payment_adapter.fetch_refund_status(
+            provider_refund_id=refund_id, provider_payment_id=payment_id
+        )
+    except PaymentProviderError:
+        return {"status": current}
+    if (
+        result.provider != "razorpay"
+        or result.provider_refund_id != refund_id
+        or result.amount_minor is None
+        or result.currency is None
+    ):
+        return {"status": current}
+    async with session.begin():
+        await set_tenant_rls_context(session, tenant_id)
+        if await settle_refund(
+            session,
+            tenant_id=tenant_id,
+            payment_id=payment_id,
+            refund_id=refund_id,
+            amount=result.amount_minor,
+            currency=result.currency,
+            outcome=result.status,
+            source="provider_lookup",
+        ):
+            return {"status": result.status.value}
+        return {"status": current}

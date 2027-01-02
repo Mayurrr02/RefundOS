@@ -71,6 +71,8 @@ class RefundStatusResult:
     provider_refund_id: str
     status: RefundExecutionStatus
     failure_reason: str | None = None
+    amount_minor: int | None = None
+    currency: str | None = None
 
 
 class PaymentProviderAdapter(Protocol):

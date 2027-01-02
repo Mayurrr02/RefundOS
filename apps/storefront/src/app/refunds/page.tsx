@@ -1,7 +1,8 @@
 "use client";
 
+import { useRefundSync } from "@/lib/useRefundSync";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Container } from "@/components/Container";
 import { Header } from "@/components/Header";
 import { RefundStatusBadge } from "@/components/RefundStatusBadge";
@@ -16,6 +17,9 @@ import { useStorefrontSession } from "@/lib/useStorefrontSession";
 export default function RefundsListPage() {
   const { token, tenantSlug, ready } = useStorefrontSession();
   const [refunds, setRefunds] = useState<RefundRequestResponse[]>([]);
+  const [revision, setRevision] = useState(0);
+  const reload = useCallback(() => setRevision((n) => n + 1), []);
+  useRefundSync(refunds, tenantSlug, token, reload);
   const [returns, setReturns] = useState<ReturnResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -63,7 +67,7 @@ export default function RefundsListPage() {
     return () => {
       cancelled = true;
     };
-  }, [ready, tenantSlug, token]);
+  }, [ready, tenantSlug, token, revision]);
 
   const tenantQuery = tenantSlug
     ? `?tenant=${encodeURIComponent(tenantSlug)}`

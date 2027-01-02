@@ -39,6 +39,9 @@ class _Phase7Adapter:
 
     def __init__(self, webhook_secret: str) -> None:
         self.webhook_secret = webhook_secret
+        self.created = 0
+        self.fetched = 0
+        self.amount = 0
         self.timeout_next = False
 
     async def create_order(
@@ -84,13 +87,17 @@ class _Phase7Adapter:
         notes: dict[str, str] | None = None,
     ) -> RefundOrderResult:
         _ = provider_payment_id, idempotency_key, notes
+        self.created += 1
+        self.amount = amount_minor
         if self.timeout_next:
             self.timeout_next = False
             raise PaymentProviderTimeoutError("Simulated timeout")
         return RefundOrderResult(
             provider="razorpay",
             provider_refund_id=f"rfnd_{uuid4().hex[:10]}",
-            status=RefundExecutionStatus.SUCCEEDED,
+            status=RefundExecutionStatus.PROCESSING
+            if self.created == 1
+            else RefundExecutionStatus.SUCCEEDED,
             amount_minor=amount_minor,
             currency=currency,
         )
@@ -102,7 +109,10 @@ class _Phase7Adapter:
         provider_payment_id: str | None = None,
     ) -> RefundStatusResult:
         _ = provider_payment_id
+        self.fetched += 1
         return RefundStatusResult(
+            amount_minor=self.amount,
+            currency="INR",
             provider="razorpay",
             provider_refund_id=provider_refund_id,
             status=RefundExecutionStatus.SUCCEEDED,
@@ -132,7 +142,8 @@ def _live_settings() -> Settings:
     )
 
 
-async def test_phase7_notifications_analytics_reconcile_and_observability() -> None:
+@pytest.mark.parametrize("mode", ["timeout", "lookup", "processed", "failed"])
+async def test_phase7_notifications_analytics_reconcile_and_observability(mode: str) -> None:
     webhook_secret = "whsec_phase7"
     adapter = _Phase7Adapter(webhook_secret=webhook_secret)
     settings = _live_settings()
@@ -232,7 +243,7 @@ async def test_phase7_notifications_analytics_reconcile_and_observability() -> N
         )
 
         # Trigger timeout during auto-approved refund -> creates reconciliation_pending outbox
-        adapter.timeout_next = True
+        adapter.timeout_next = mode == "timeout"
         ref = client.post(
             f"/api/v1/storefront/{tenant_slug}/refund-requests",
             headers=cust_h,
@@ -244,6 +255,62 @@ async def test_phase7_notifications_analytics_reconcile_and_observability() -> N
             },
         )
         assert ref.status_code == 201
+        detail = f"/api/v1/storefront/{tenant_slug}/refund-requests/{ref.json()['id']}"
+        sync = detail + "/sync"
+        assert client.post(sync, headers=owner_h).status_code == 404
+        if mode == "timeout":
+            assert client.post(sync, headers=cust_h).json()["status"] == "reconciliation_required"
+            assert adapter.created == 1 and adapter.fetched == 0
+        else:
+            execution = ref.json()["latest_execution"]
+            assert ref.json()["status"] == "processing"
+            if mode == "lookup":
+                assert client.post(sync, headers=cust_h).json()["status"] == "succeeded"
+                assert client.post(sync, headers=cust_h).json()["status"] == "succeeded"
+                assert adapter.fetched == 1
+            else:
+
+                def deliver(state: str, extra: int = 0, valid: bool = True) -> str:
+                    data = json.dumps(
+                        {
+                            "event": "refund." + state,
+                            "payload": {
+                                "refund": {
+                                    "entity": {
+                                        "payment_id": f"pay_p7_{suffix}",
+                                        "id": execution["provider_refund_id"],
+                                        "amount": execution["amount_minor"] + extra,
+                                        "currency": "INR",
+                                        "status": state,
+                                    }
+                                }
+                            },
+                        }
+                    ).encode()
+                    signature = hmac.new(webhook_secret.encode(), data, hashlib.sha256).hexdigest()
+                    response = client.post(
+                        "/api/v1/webhooks/payments/razorpay",
+                        content=data,
+                        headers={"X-Razorpay-Signature": signature if valid else "bad"},
+                    )
+                    if not valid:
+                        assert response.status_code == 401
+                        return "invalid"
+                    return str(response.json()["status"])
+
+                assert deliver(mode, valid=False) == "invalid"
+                assert deliver(mode, extra=1) == "ignored"
+                assert deliver(mode) == "processed"
+                assert deliver(mode) == "ignored"
+                assert deliver("failed" if mode == "processed" else "processed") == "ignored"
+            final = client.get(detail, headers=cust_h).json()
+            assert final["status"] == ("failed" if mode == "failed" else "succeeded")
+            assert final["latest_execution"]["reconciliation_status"] == "reconciled"
+            timeline = client.get(detail + "/timeline", headers=cust_h).json()["events"]
+            assert timeline[-1]["event_type"] == "execution." + final["status"]
+            assert timeline[-1]["timestamp"] == final["latest_execution"]["completed_at"]
+            assert adapter.created == 1
+            return
         assert ref.json()["status"] == "reconciliation_required"
 
         # 1. Dispatch notifications -> delivered to InAppNotification

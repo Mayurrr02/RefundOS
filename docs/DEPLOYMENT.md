@@ -62,6 +62,12 @@ docker compose up -d api storefront admin support
 - **Readiness:** `GET /health/ready` -> HTTP 200 verifying live PostgreSQL and Redis connectivity with latency metrics
 - **Prometheus Metrics:** `GET /metrics` -> Prometheus text exposition format
 
+### Razorpay refund updates
+
+Subscribe the existing signed Razorpay test webhook at `/api/v1/webhooks/payments/razorpay` to `refund.processed` and `refund.failed` alongside payment events. Keep its webhook secret in the API environment. The handler checks the payment and refund IDs, amount and currency before recording a final result. Repeated events cannot change a terminal result.
+
+The storefront also checks existing Razorpay refunds when a customer opens the refund list or detail page and every 30 seconds while visible. Each check uses the stored refund ID for a provider lookup only. If the provider ID is missing, investigate the original payment in Razorpay before using admin reconciliation, which may retry a submission.
+
 ### Background Processing & Outbox Dispatch
 - Notification outbox processing (`process_notification_outbox`) and pending refund reconciliation (`reconcile_pending_refund_executions`) are idempotent and safe to run on a scheduled worker loop or triggered via admin operations endpoints (`POST /api/v1/operations/notifications/dispatch` and `POST /api/v1/operations/reconcile`).
 

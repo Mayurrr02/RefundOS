@@ -13,6 +13,7 @@ from refundos_database import (
     OrderStatus,
     PaymentAttempt,
     PaymentAttemptStatus,
+    RefundExecutionStatus,
     WebhookProcessingStatus,
     can_transition_order,
     set_tenant_rls_context,
@@ -23,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from refundos_api.dependencies import get_db_session, get_payment_adapter
 from refundos_api.errors import AppError
 from refundos_api.payments import PaymentProviderAdapter
+from refundos_api.services.refund_sync import settle_refund
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +65,11 @@ async def razorpay_webhook(
 
     try:
         event_type = payload["event"]
+        if event_type in ("refund.processed", "refund.failed"):
+            entity = payload["payload"]["refund"]["entity"]
+            if not isinstance(entity, dict):
+                return {"status": "ignored"}
+            return await _refund_webhook(session, event_type, entity)
         entity = payload["payload"]["payment"]["entity"]
         provider_order_id = entity["order_id"]
         provider_payment_id = entity["id"]
@@ -222,3 +229,45 @@ async def razorpay_webhook(
         )
 
     return {"status": "processed", "event_id": event_id}
+
+
+async def _refund_webhook(
+    session: AsyncSession, event: str, entity: dict[str, object]
+) -> dict[str, str]:
+    """Only verified events for an exact existing execution can move it to a terminal state."""
+    payment_id, refund_id = entity.get("payment_id"), entity.get("id")
+    amount, currency = entity.get("amount"), entity.get("currency")
+    if (
+        not isinstance(payment_id, str)
+        or not payment_id
+        or not isinstance(refund_id, str)
+        or not refund_id
+        or type(amount) is not int
+        or not isinstance(currency, str)
+        or event != f"refund.{entity.get('status')}"
+    ):
+        return {"status": "ignored"}
+    async with session.begin():
+        tenant_id = await session.scalar(
+            text(
+                "SELECT tenant_id FROM "
+                "resolve_webhook_payment_target('razorpay', NULL, :payment_id)"
+            ),
+            {"payment_id": payment_id},
+        )
+        if tenant_id is None:
+            return {"status": "ignored"}
+        await set_tenant_rls_context(session, tenant_id)
+        updated = await settle_refund(
+            session,
+            tenant_id=tenant_id,
+            payment_id=payment_id,
+            refund_id=refund_id,
+            amount=amount,
+            currency=currency,
+            outcome=RefundExecutionStatus.SUCCEEDED
+            if event == "refund.processed"
+            else RefundExecutionStatus.FAILED,
+            source="signed_webhook",
+        )
+        return {"status": "processed" if updated else "ignored"}
