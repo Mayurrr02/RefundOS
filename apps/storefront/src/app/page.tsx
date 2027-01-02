@@ -1,5 +1,6 @@
 "use client";
 
+import { SampleOrders } from "@/components/SampleOrders";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { ProductIllustration } from "@/components/ProductIllustration";
@@ -130,6 +131,7 @@ export default function StorefrontHomePage() {
               </form>
             </div>
           </section>
+          <SampleOrders />
 
           <AuthPanel
             token={token}

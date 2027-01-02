@@ -189,7 +189,11 @@ def evaluate_refund_policy(inp: RefundEvaluationInput) -> RefundEvaluationResult
         return _rejected(
             inp,
             remaining_minor=remaining_minor,
-            reason=f"Order in status '{inp.order_status}' is not eligible for refund",
+            reason=(
+                "This order isn't eligible because it hasn't been paid."
+                if inp.order_status in ("pending_payment", "payment_failed")
+                else "This order's status does not allow a refund."
+            ),
             rule_id="order_state_check",
         )
 
@@ -219,9 +223,17 @@ def evaluate_refund_policy(inp: RefundEvaluationInput) -> RefundEvaluationResult
         )
 
     # Calculate deterministic refund amount in integer minor units
+    restricted = set(inp.policy.restricted_product_ids)
+    if not inp.return_items and any(item.product_id in restricted for item in inp.order_items):
+        return _rejected(
+            inp,
+            remaining_minor=remaining_minor,
+            reason="Select eligible return items for an order containing restricted products",
+            rule_id="restricted_product_check",
+        )
+
     if inp.return_items:
         items_by_id = {item.order_item_id: item for item in inp.order_items}
-        restricted = set(inp.policy.restricted_product_ids)
         item_subtotal_minor = 0
         total_remaining_qty_in_order = 0
         total_requested_qty = 0

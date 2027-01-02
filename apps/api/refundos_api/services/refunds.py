@@ -1,5 +1,6 @@
 """Refund domain orchestration, durable authorization boundary, and reconciliation."""
 
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4, uuid5
 
@@ -50,7 +51,9 @@ from refundos_shared_schemas import (
     ReturnResponse,
 )
 from sqlalchemy import func, select
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from refundos_api.errors import AppError
 from refundos_api.metrics import metrics_registry
@@ -63,6 +66,7 @@ from refundos_api.payments import (
 from refundos_api.services.notifications import enqueue_notification
 
 AUTHORIZATION_TTL_MINUTES = 15
+_LIST_BATCH_SIZE = 1000
 
 _ACTIVE_REFUND_STATUSES = (
     RefundRequestStatus.SUBMITTED.value,
@@ -101,17 +105,28 @@ async def serialize_return_request(
     ret: ReturnRequest,
 ) -> ReturnResponse:
     """Serialize ReturnRequest with its line items."""
-    items = (
-        (
-            await session.execute(
-                select(ReturnRequestItem)
-                .where(ReturnRequestItem.return_request_id == ret.id)
-                .order_by(ReturnRequestItem.created_at.asc())
-            )
+    return (await serialize_return_requests(session, [ret]))[0]
+
+
+async def serialize_return_requests(
+    session: AsyncSession, requests: Sequence[ReturnRequest]
+) -> list[ReturnResponse]:
+    responses: list[ReturnResponse] = []
+    for start in range(0, len(requests), _LIST_BATCH_SIZE):
+        batch = requests[start : start + _LIST_BATCH_SIZE]
+        items = await session.scalars(
+            select(ReturnRequestItem)
+            .where(ReturnRequestItem.return_request_id.in_([ret.id for ret in batch]))
+            .order_by(ReturnRequestItem.created_at, ReturnRequestItem.id)
         )
-        .scalars()
-        .all()
-    )
+        grouped: dict[UUID, list[ReturnRequestItem]] = {}
+        for item in items:
+            grouped.setdefault(item.return_request_id, []).append(item)
+        responses.extend(_serialize_return(ret, grouped.get(ret.id, [])) for ret in batch)
+    return responses
+
+
+def _serialize_return(ret: ReturnRequest, items: list[ReturnRequestItem]) -> ReturnResponse:
     return ReturnResponse(
         id=ret.id,
         tenant_id=ret.tenant_id,
@@ -137,29 +152,71 @@ async def load_refund_request_response(
     session: AsyncSession,
     req: RefundRequest,
 ) -> RefundRequestResponse:
-    """Load decision, approval, and execution records for a RefundRequest."""
-    decision = (
-        await session.execute(
-            select(RefundDecisionRecord)
-            .where(RefundDecisionRecord.refund_request_id == req.id)
-            .order_by(RefundDecisionRecord.created_at.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    approval = (
-        await session.execute(
-            select(RefundApproval).where(RefundApproval.refund_request_id == req.id).limit(1)
-        )
-    ).scalar_one_or_none()
-    execution = (
-        await session.execute(
-            select(RefundExecution)
-            .where(RefundExecution.refund_request_id == req.id)
-            .order_by(RefundExecution.created_at.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
+    return (await load_refund_request_responses(session, [req]))[0]
 
+
+async def load_refund_request_responses(
+    session: AsyncSession, requests: Sequence[RefundRequest]
+) -> list[RefundRequestResponse]:
+    """Fetch related records in batches, preserving the caller's request order."""
+    responses: list[RefundRequestResponse] = []
+    for start in range(0, len(requests), _LIST_BATCH_SIZE):
+        batch = requests[start : start + _LIST_BATCH_SIZE]
+        ids = [req.id for req in batch]
+        decision_query = (
+            select(RefundDecisionRecord)
+            .where(RefundDecisionRecord.refund_request_id.in_(ids))
+            .order_by(
+                RefundDecisionRecord.refund_request_id,
+                RefundDecisionRecord.created_at.desc(),
+                RefundDecisionRecord.id.desc(),
+            )
+        )
+        approvals = await session.scalars(
+            select(RefundApproval).where(RefundApproval.refund_request_id.in_(ids))
+        )
+        execution_query = (
+            select(RefundExecution)
+            .where(RefundExecution.refund_request_id.in_(ids))
+            .order_by(
+                RefundExecution.refund_request_id,
+                RefundExecution.created_at.desc(),
+                RefundExecution.id.desc(),
+            )
+        )
+        if hasattr(postgresql, "distinct_on"):
+            decision_query = decision_query.ext(
+                postgresql.distinct_on(RefundDecisionRecord.refund_request_id)
+            )
+            execution_query = execution_query.ext(
+                postgresql.distinct_on(RefundExecution.refund_request_id)
+            )
+        else:  # SQLAlchemy 2.0
+            decision_query = decision_query.distinct(RefundDecisionRecord.refund_request_id)
+            execution_query = execution_query.distinct(RefundExecution.refund_request_id)
+        decisions = await session.scalars(decision_query)
+        executions = await session.scalars(execution_query)
+        decision_by_id = {d.refund_request_id: d for d in decisions}
+        approval_by_id = {a.refund_request_id: a for a in approvals}
+        execution_by_id = {e.refund_request_id: e for e in executions}
+        responses.extend(
+            _serialize_refund_request(
+                req,
+                decision_by_id.get(req.id),
+                approval_by_id.get(req.id),
+                execution_by_id.get(req.id),
+            )
+            for req in batch
+        )
+    return responses
+
+
+def _serialize_refund_request(
+    req: RefundRequest,
+    decision: RefundDecisionRecord | None,
+    approval: RefundApproval | None,
+    execution: RefundExecution | None,
+) -> RefundRequestResponse:
     return RefundRequestResponse(
         id=req.id,
         tenant_id=req.tenant_id,
@@ -269,26 +326,49 @@ async def _compute_refund_balances(
     exclude_request_id: UUID | None = None,
 ) -> tuple[int, int]:
     """Return (prior_succeeded_minor, other_pending_minor) for a payment attempt."""
-    stmt_succeeded = select(func.coalesce(func.sum(RefundExecution.amount_minor), 0)).where(
-        RefundExecution.payment_attempt_id == payment_attempt_id,
-        RefundExecution.status == RefundExecutionStatus.SUCCEEDED.value,
-    )
-    prior_succeeded = int((await session.execute(stmt_succeeded)).scalar_one())
-
-    stmt_pending = select(func.coalesce(func.sum(RefundExecution.amount_minor), 0)).where(
-        RefundExecution.payment_attempt_id == payment_attempt_id,
-        RefundExecution.status.in_(
-            (
-                RefundExecutionStatus.SUBMITTED.value,
-                RefundExecutionStatus.PROCESSING.value,
-                RefundExecutionStatus.RECONCILIATION_REQUIRED.value,
-            )
-        ),
+    # Both totals must see the same snapshot when a pending execution succeeds.
+    pending: ColumnElement[bool] = RefundExecution.status.in_(
+        (
+            RefundExecutionStatus.SUBMITTED.value,
+            RefundExecutionStatus.PROCESSING.value,
+            RefundExecutionStatus.RECONCILIATION_REQUIRED.value,
+        )
     )
     if exclude_request_id is not None:
-        stmt_pending = stmt_pending.where(RefundExecution.refund_request_id != exclude_request_id)
-    pending_amount = int((await session.execute(stmt_pending)).scalar_one())
-    return prior_succeeded, pending_amount
+        pending &= RefundExecution.refund_request_id != exclude_request_id
+    total = func.sum(RefundExecution.amount_minor)
+    succeeded, reserved = (
+        await session.execute(
+            select(
+                total.filter(RefundExecution.status == RefundExecutionStatus.SUCCEEDED.value),
+                total.filter(pending),
+            ).where(RefundExecution.payment_attempt_id == payment_attempt_id)
+        )
+    ).one()
+    return int(succeeded or 0), int(reserved or 0)
+
+
+async def returned_quantities(
+    session: AsyncSession, order_id: UUID, return_request_id: UUID | None = None
+) -> dict[UUID, int]:
+    prior_ret_rows = (
+        await session.execute(
+            select(
+                ReturnRequestItem.order_item_id,
+                func.coalesce(func.sum(ReturnRequestItem.quantity), 0),
+            )
+            .join(ReturnRequest, ReturnRequest.id == ReturnRequestItem.return_request_id)
+            .where(
+                ReturnRequest.order_id == order_id,
+                ReturnRequest.id != return_request_id,
+                ReturnRequest.status.in_(
+                    (ReturnRequestStatus.REQUESTED.value, ReturnRequestStatus.APPROVED.value)
+                ),
+            )
+            .group_by(ReturnRequestItem.order_item_id)
+        )
+    ).all()
+    return {row[0]: int(row[1]) for row in prior_ret_rows}
 
 
 async def _build_evaluation_input(
@@ -314,36 +394,32 @@ async def _build_evaluation_input(
             exclude_request_id=refund_request_id,
         )
 
-    dup_count = int(
-        (
-            await session.execute(
-                select(func.count(RefundRequest.id)).where(
-                    RefundRequest.order_id == order.id,
-                    RefundRequest.id != refund_request_id,
-                    RefundRequest.status.in_(_ACTIVE_REFUND_STATUSES),
-                )
-            )
-        ).scalar_one()
+    # A concurrent execution may have completed since the return was validated.
+    blocking: ColumnElement[bool] = RefundRequest.status.in_(_ACTIVE_REFUND_STATUSES)
+    if return_request_id is not None:
+        blocking |= (RefundRequest.return_request_id == return_request_id) & (
+            RefundRequest.status == RefundRequestStatus.SUCCEEDED.value
+        )
+    duplicate = (
+        select(RefundRequest.id)
+        .where(
+            RefundRequest.order_id == order.id,
+            RefundRequest.id != refund_request_id,
+            blocking,
+        )
+        .exists()
     )
-
-    prior_refund_count = int(
-        (
-            await session.execute(
-                select(func.count(RefundRequest.id)).where(
-                    RefundRequest.customer_id == order.customer_id,
-                    RefundRequest.id != refund_request_id,
-                    RefundRequest.status == RefundRequestStatus.SUCCEEDED.value,
-                )
-            )
-        ).scalar_one()
+    prior_refunds = select(func.count(RefundRequest.id)).where(
+        RefundRequest.customer_id == order.customer_id,
+        RefundRequest.id != refund_request_id,
+        RefundRequest.status == RefundRequestStatus.SUCCEEDED.value,
     )
-    total_order_count = int(
-        (
-            await session.execute(
-                select(func.count(Order.id)).where(Order.customer_id == order.customer_id)
-            )
-        ).scalar_one()
-    )
+    orders = select(func.count(Order.id)).where(Order.customer_id == order.customer_id)
+    has_duplicate, prior_refund_count, total_order_count = (
+        await session.execute(
+            select(duplicate, prior_refunds.scalar_subquery(), orders.scalar_subquery())
+        )
+    ).one()
 
     order_items = (
         (await session.execute(select(OrderItem).where(OrderItem.order_id == order.id)))
@@ -351,24 +427,7 @@ async def _build_evaluation_input(
         .all()
     )
 
-    prior_ret_rows = (
-        await session.execute(
-            select(
-                ReturnRequestItem.order_item_id,
-                func.coalesce(func.sum(ReturnRequestItem.quantity), 0),
-            )
-            .join(ReturnRequest, ReturnRequest.id == ReturnRequestItem.return_request_id)
-            .where(
-                ReturnRequest.order_id == order.id,
-                ReturnRequest.id != return_request_id,
-                ReturnRequest.status.in_(
-                    (ReturnRequestStatus.REQUESTED.value, ReturnRequestStatus.APPROVED.value)
-                ),
-            )
-            .group_by(ReturnRequestItem.order_item_id)
-        )
-    ).all()
-    prev_returned_by_item = {row[0]: int(row[1]) for row in prior_ret_rows}
+    prev_returned_by_item = await returned_quantities(session, order.id, return_request_id)
 
     return_items_input: list[PolicyReturnItemInput] = []
     if return_request_id is not None:
@@ -426,7 +485,7 @@ async def _build_evaluation_input(
         payment_captured_amount_minor=captured_payment.amount_minor if captured_payment else 0,
         prior_refunded_amount_minor=prior_succeeded,
         pending_refund_amount_minor=pending_amount,
-        has_duplicate_active_request=dup_count > 0,
+        has_duplicate_active_request=has_duplicate,
         prior_refund_count_for_customer=prior_refund_count,
         total_order_count_for_customer=total_order_count,
         order_items=tuple(

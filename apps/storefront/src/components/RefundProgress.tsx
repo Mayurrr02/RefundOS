@@ -10,12 +10,20 @@ const guidance: Record<string, string> = {
   reconciliation_required: "The store needs to confirm the payment status with the provider.",
   failed: "The payment attempt failed. Contact the store with your refund reference.",
   succeeded: "The payment provider has confirmed your refund.",
-  rejected: "The reviewer declined this request. Contact the store for details.",
+  rejected: "This request did not meet the store’s refund policy.",
   cancelled: "This request was cancelled.",
 };
 
 export function RefundProgress({ refund }: { refund: RefundRequestResponse }) {
   const { status, latest_decision: decision, latest_execution: payment } = refund;
+  const rejectedByReviewer = refund.approval?.decision === "rejected";
+  const unpaid = decision?.rule_ids.includes("payment_captured_check") ||
+    (decision?.rule_ids.includes("order_state_check") &&
+      decision.reasons.some(reason => /pending_payment|payment_failed/.test(reason)));
+  const rejection = rejectedByReviewer
+    ? "The reviewer declined this request. Contact the store for details."
+    : unpaid ? "This order isn't eligible because it hasn't been paid."
+    : decision?.reasons[0] ? "Store policy: " + decision.reasons[0] : guidance.rejected;
   const amount = refund.approved_amount_minor ?? decision?.calculated_amount_minor ?? refund.requested_amount_minor;
   const approved = Boolean(payment) || ["approved", "processing", "succeeded"].includes(status);
   const steps = [
@@ -32,7 +40,7 @@ export function RefundProgress({ refund }: { refund: RefundRequestResponse }) {
       <strong>{amount == null ? "Full eligible amount" : formatMoney(amount, refund.currency)}</strong>
       <p>{payment?.provider === "demo" && status === "succeeded"
         ? "Demo refund completed. No money was transferred."
-        : guidance[status] ?? "See the timeline for the latest update."}</p>
+        : status === "rejected" ? rejection : guidance[status] ?? "See the timeline for the latest update."}</p>
       <ol>
         {steps.map(([label, value, state], index) => (
           <li key={label} data-state={state}>

@@ -6,7 +6,7 @@ from pathlib import PurePath
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, Form, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile, status
 from refundos_database import (
     AuditLog,
     Customer,
@@ -72,9 +72,12 @@ from refundos_api.services import (
     execute_authorized_refund,
     get_active_refund_policy,
     load_refund_request_response,
+    load_refund_request_responses,
     preview_refund_eligibility,
+    returned_quantities,
     serialize_refund_policy,
     serialize_return_request,
+    serialize_return_requests,
 )
 
 storefront_refund_router = APIRouter(
@@ -117,6 +120,47 @@ def matches_header(data: bytes, mime: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
+async def _validate_refund_return(
+    session: AsyncSession, order: Order, return_request_id: UUID
+) -> None:
+    ret = (
+        await session.execute(
+            select(ReturnRequest).where(
+                ReturnRequest.id == return_request_id,
+                ReturnRequest.order_id == order.id,
+                ReturnRequest.customer_id == order.customer_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if ret is None:
+        raise AppError(
+            code="return_request_not_found",
+            message="Return request not found for this order",
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+
+    if ret.status not in (ReturnRequestStatus.REQUESTED.value, ReturnRequestStatus.APPROVED.value):
+        raise AppError(
+            code="invalid_return_state",
+            message="This return is no longer eligible for a refund",
+            status_code=status.HTTP_409_CONFLICT,
+        )
+    refunded = await session.scalar(
+        select(RefundRequest.id)
+        .where(
+            RefundRequest.return_request_id == ret.id,
+            RefundRequest.status == RefundRequestStatus.SUCCEEDED.value,
+        )
+        .limit(1)
+    )
+    if refunded is not None:
+        raise AppError(
+            code="return_already_refunded",
+            message="This return has already been refunded",
+            status_code=status.HTTP_409_CONFLICT,
+        )
+
+
 @storefront_refund_router.get(
     "/orders/{order_id}/refund-eligibility",
     response_model=RefundEligibilityResponse,
@@ -128,7 +172,7 @@ async def get_order_refund_eligibility(
     user: Annotated[User, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
     return_request_id: UUID | None = None,
-    requested_amount_minor: int | None = None,
+    requested_amount_minor: Annotated[int | None, Query(gt=0, le=2_147_483_647)] = None,
 ) -> RefundEligibilityResponse:
     """Preview deterministic refund eligibility without mutating state."""
     async with session.begin():
@@ -146,6 +190,8 @@ async def get_order_refund_eligibility(
                 message="Order not found",
                 status_code=status.HTTP_404_NOT_FOUND,
             )
+        if return_request_id is not None:
+            await _validate_refund_return(session, order, return_request_id)
         policy = await get_active_refund_policy(session, tenant_id)
         return await preview_refund_eligibility(
             session,
@@ -183,7 +229,7 @@ async def list_customer_return_requests(
             .scalars()
             .all()
         )
-        return [await serialize_return_request(session, r) for r in rets]
+        return await serialize_return_requests(session, rets)
 
 
 @storefront_refund_router.post(
@@ -206,10 +252,12 @@ async def create_return_request(
 
         order = (
             await session.execute(
-                select(Order).where(
+                select(Order)
+                .where(
                     Order.id == payload.order_id,
                     Order.customer_id == customer.id,
                 )
+                .with_for_update()
             )
         ).scalar_one_or_none()
         if order is None:
@@ -219,6 +267,13 @@ async def create_return_request(
                 status_code=status.HTTP_404_NOT_FOUND,
             )
 
+        if order.status not in ("paid", "fulfilled"):
+            raise AppError(
+                code="order_not_returnable",
+                message="Only paid or fulfilled orders can be returned.",
+                status_code=400,
+            )
+
         order_items = (
             (await session.execute(select(OrderItem).where(OrderItem.order_id == order.id)))
             .scalars()
@@ -226,6 +281,7 @@ async def create_return_request(
         )
         items_by_id = {oi.id: oi for oi in order_items}
 
+        reserved = await returned_quantities(session, order.id)
         ret_id = uuid4()
         ret = ReturnRequest(
             id=ret_id,
@@ -254,10 +310,10 @@ async def create_return_request(
                     message="Order item does not belong to this order",
                     status_code=status.HTTP_404_NOT_FOUND,
                 )
-            if item.quantity > oi.quantity:
+            if item.quantity > oi.quantity - reserved.get(oi.id, 0):
                 raise AppError(
                     code="invalid_return_quantity",
-                    message="Return quantity exceeds purchased quantity",
+                    message="Return quantity exceeds remaining returnable quantity",
                     status_code=status.HTTP_400_BAD_REQUEST,
                 )
             session.add(
@@ -294,7 +350,14 @@ async def create_refund_request(
         await set_tenant_rls_context(session, tenant_id)
         customer = await _get_or_provision_customer(session, tenant_id=tenant_id, user=user)
 
-        # Idempotent replay check
+        # Serialize retries even when the key is reused across different orders.
+        await session.execute(
+            select(
+                func.pg_advisory_xact_lock(
+                    func.hashtextextended(f"refund:{tenant_id}:{payload.idempotency_key}", 0)
+                )
+            )
+        )
         existing = (
             await session.execute(
                 select(RefundRequest).where(
@@ -303,10 +366,17 @@ async def create_refund_request(
             )
         ).scalar_one_or_none()
         if existing is not None:
-            if existing.customer_id != customer.id:
+            if (
+                existing.customer_id != customer.id
+                or existing.order_id != payload.order_id
+                or existing.return_request_id != payload.return_request_id
+                or existing.requested_amount_minor != payload.requested_amount_minor
+                or existing.currency != payload.currency
+                or existing.reason != payload.reason.strip()
+            ):
                 raise AppError(
                     code="idempotency_conflict",
-                    message="Idempotency key already used by another customer",
+                    message="Idempotency key already used for a different refund",
                     status_code=status.HTTP_409_CONFLICT,
                 )
             return await load_refund_request_response(session, existing)
@@ -326,21 +396,7 @@ async def create_refund_request(
             )
 
         if payload.return_request_id is not None:
-            ret = (
-                await session.execute(
-                    select(ReturnRequest).where(
-                        ReturnRequest.id == payload.return_request_id,
-                        ReturnRequest.order_id == order.id,
-                        ReturnRequest.customer_id == customer.id,
-                    )
-                )
-            ).scalar_one_or_none()
-            if ret is None:
-                raise AppError(
-                    code="return_request_not_found",
-                    message="Return request not found for this order",
-                    status_code=status.HTTP_404_NOT_FOUND,
-                )
+            await _validate_refund_return(session, order, payload.return_request_id)
 
         policy = await get_active_refund_policy(session, tenant_id)
         req = RefundRequest(
@@ -398,7 +454,7 @@ async def list_customer_refund_requests(
                 .order_by(RefundRequest.created_at.desc(), RefundRequest.id.desc())
             )
         ).all()
-        return [await load_refund_request_response(session, r) for r in reqs]
+        return await load_refund_request_responses(session, reqs)
 
 
 @storefront_refund_router.get(
@@ -840,7 +896,7 @@ async def list_tenant_refund_requests(
         .scalars()
         .all()
     )
-    return [await load_refund_request_response(session, r) for r in reqs]
+    return await load_refund_request_responses(session, reqs)
 
 
 @admin_refund_router.get(
@@ -938,7 +994,7 @@ async def list_pending_approval_tickets(
         .scalars()
         .all()
     )
-    return [await load_refund_request_response(session, r) for r in reqs]
+    return await load_refund_request_responses(session, reqs)
 
 
 @reviewer_ticket_router.get(
@@ -965,7 +1021,7 @@ async def list_approval_ticket_history(
         .scalars()
         .all()
     )
-    return [await load_refund_request_response(session, r) for r in reqs]
+    return await load_refund_request_responses(session, reqs)
 
 
 @reviewer_ticket_router.get(

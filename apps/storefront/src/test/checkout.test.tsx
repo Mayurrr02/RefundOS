@@ -14,6 +14,7 @@ vi.mock("@/lib/useStorefrontSession", () => ({
 }));
 vi.mock("@/lib/api", () => ({ apiFetch: vi.fn(), ApiError: Error }));
 const api = vi.mocked(apiFetch);
+const cart = { items: [{}], currency: "USD", subtotal_minor: 10000, tax_minor: 1000, shipping_minor: 500, total_minor: 11500 };
 const mode = { payment_provider: "razorpay", razorpay_key_id: "rzp_test_public" };
 const attempt = {
   provider: "razorpay", status: "pending", provider_order_id: "order_keyboard",
@@ -48,7 +49,7 @@ afterEach(() => {
 
 it("opens Checkout before navigating and sends the signed response to the order endpoint", async () => {
   const sdk = mockCheckout();
-  api.mockResolvedValueOnce(mode).mockResolvedValueOnce({ order }).mockResolvedValueOnce({ verified: true });
+  api.mockResolvedValueOnce(mode).mockResolvedValueOnce(cart).mockResolvedValueOnce({ order }).mockResolvedValueOnce({ verified: true });
   render(<CheckoutPage />);
   await screen.findByPlaceholderText("Bengaluru");
   for (const input of screen.getAllByRole("textbox").slice(0, 3)) {
@@ -70,11 +71,14 @@ it("opens Checkout before navigating and sends the signed response to the order 
 
 it("keeps simulated checkout offline", async () => {
   const sdk = mockCheckout();
-  api.mockResolvedValueOnce({ payment_provider: "demo" }).mockResolvedValueOnce({
+  api.mockResolvedValueOnce({ payment_provider: "demo" }).mockResolvedValueOnce(cart).mockResolvedValueOnce({
     order: { ...order, status: "paid" },
   });
   render(<CheckoutPage />);
+  expect(await screen.findByText("$115.00")).toBeVisible();
+  for (const price of ["$100.00", "$10.00", "$5.00"]) expect(screen.getByText(price)).toBeVisible();
   fireEvent.click(await screen.findByText("Place demo order"));
+  expect(JSON.parse(String(api.mock.calls[2][1]?.body))).toMatchObject({expected_total_minor: 11500, expected_currency: "USD"});
   await waitFor(() => expect(replace).toHaveBeenCalledOnce());
   expect(sdk.open).not.toHaveBeenCalled();
 });

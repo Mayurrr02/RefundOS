@@ -48,6 +48,9 @@ export interface CartResponse {
   status: string;
   items: CartItemResponse[];
   subtotal_minor: number;
+  tax_minor: number;
+  shipping_minor: number;
+  total_minor: number;
   currency: string;
 }
 

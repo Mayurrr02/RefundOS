@@ -297,3 +297,23 @@ def test_store_profile_and_minor_units() -> None:
             StoreProfile.model_validate(invalid)
     assert matches_header(b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00", "video/mp4")
     assert not matches_header(b"wrong", "video/mp4")
+
+
+def test_restricted_product_requires_itemized_eligible_return() -> None:
+    item = PolicyOrderItemInput(
+        order_item_id=uuid4(),
+        product_id=uuid4(),
+        quantity_purchased=1,
+        unit_price_minor=1000,
+        line_total_minor=1000,
+    )
+    other = item.model_copy(update={"order_item_id": uuid4(), "product_id": uuid4()})
+    inp = _base_input(order_items=(item, other))
+    policy = inp.policy.model_copy(update={"restricted_product_ids": (item.product_id,)})
+    inp = inp.model_copy(update={"policy": policy})
+    for amount in (None, 1):
+        result = evaluate_refund_policy(inp.model_copy(update={"requested_amount_minor": amount}))
+        assert result.outcome == RefundPolicyOutcome.REJECTED
+        assert result.rule_ids == ("restricted_product_check",)
+    selected = PolicyReturnItemInput(order_item_id=other.order_item_id, quantity=1)
+    assert evaluate_refund_policy(inp.model_copy(update={"return_items": (selected,)})).eligible

@@ -108,6 +108,9 @@ class CartResponse(BaseModel):
     items: list[CartItemResponse]
     subtotal_minor: int
     currency: str
+    tax_minor: int
+    shipping_minor: int
+    total_minor: int
 
 
 class CheckoutRequest(BaseModel):
@@ -116,6 +119,8 @@ class CheckoutRequest(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     idempotency_key: str = Field(min_length=8, max_length=128)
+    expected_total_minor: int | None = Field(default=None, ge=0)
+    expected_currency: str | None = None
     shipping_address: dict[str, Any] = Field(default_factory=dict)
     billing_address: dict[str, Any] = Field(default_factory=dict)
 
