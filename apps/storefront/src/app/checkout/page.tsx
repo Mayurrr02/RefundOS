@@ -1,5 +1,6 @@
 "use client";
 
+import { SampleOrders } from "@/components/SampleOrders";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
@@ -7,7 +8,7 @@ import { Container } from "@/components/Container";
 import { Header } from "@/components/Header";
 import { apiFetch, ApiError } from "@/lib/api";
 import { pay, payableAttempt, type PaymentMode } from "@/lib/razorpay";
-import type { CheckoutResponse } from "@/lib/types";
+import { formatMoney, type CartResponse, type CheckoutResponse } from "@/lib/types";
 import { useStorefrontSession } from "@/lib/useStorefrontSession";
 
 export default function CheckoutPage() {
@@ -46,9 +47,27 @@ export default function CheckoutPage() {
     return () => controller.abort();
   }, []);
 
+  const [quote, setQuote] = useState<{ cart: CartResponse; tenant: string; token: string }>();
+  const cart = quote && quote.tenant === tenantSlug && quote.token === token ? quote.cart : undefined;
+  useEffect(() => {
+    if (!tenantSlug || !token) return;
+    const controller = new AbortController();
+    apiFetch<CartResponse>(`/api/v1/storefront/${encodeURIComponent(tenantSlug)}/cart`, {
+      token, signal: controller.signal,
+    }).then((data) => {
+      if (controller.signal.aborted) return;
+      if (!data.items.length) setError("Your cart is empty.");
+      else if (!Number.isSafeInteger(data.total_minor)) setError("Could not confirm your total. Refresh to retry.");
+      else setQuote({ cart: data, tenant: tenantSlug, token });
+    }).catch(() => {
+      if (!controller.signal.aborted) setError("Could not load your total. Refresh to retry.");
+    });
+    return () => controller.abort();
+  }, [tenantSlug, token]);
+
   const handleCheckout = async (e: FormEvent) => {
     e.preventDefault();
-    if (!tenantSlug || !token || !mode || !provider || submitting) return;
+    if (!tenantSlug || !token || !mode || !provider || !cart || submitting) return;
     setSubmitting(true);
     setError(null);
 
@@ -67,6 +86,8 @@ export default function CheckoutPage() {
           token,
           body: JSON.stringify({
             idempotency_key: idempotencyKey.trim(),
+            expected_total_minor: cart.total_minor,
+            expected_currency: cart.currency,
             shipping_address: address,
             billing_address: address,
           }),
@@ -104,6 +125,7 @@ export default function CheckoutPage() {
             </Link>
           </div>
 
+          <SampleOrders />
           <section className="rounded-lg border border-slate-200 bg-white p-6 shadow-xs">
             {!tenantSlug || !token ? (
               <p className="text-sm text-slate-500">
@@ -182,9 +204,19 @@ export default function CheckoutPage() {
                   <p className="text-xs font-medium text-red-600">{error}</p>
                 ) : null}
 
+                {cart ? (
+                  <dl aria-label="Order summary" className="space-y-2 rounded-lg bg-slate-50 p-4 text-sm text-slate-800">
+                    {([["Subtotal", cart.subtotal_minor], ["Tax", cart.tax_minor],
+                       ["Shipping", cart.shipping_minor], ["Total", cart.total_minor]] as const).map(([label, value]) => (
+                      <div key={label} className="flex justify-between last:border-t last:pt-2 last:font-semibold">
+                        <dt>{label}</dt><dd>{formatMoney(value, cart.currency)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                ) : !error && <p>Calculating total…</p>}
                 <button
                   type="submit"
-                  disabled={submitting || !provider}
+                  disabled={submitting || !provider || !cart}
                   className="rounded-md bg-slate-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
                 >
                   {submitting ? "Placing order…" : demo ? "Place demo order" : "Start sandbox payment"}

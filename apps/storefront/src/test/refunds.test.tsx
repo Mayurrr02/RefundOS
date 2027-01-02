@@ -1,3 +1,5 @@
+import { RefundProgress } from "@/components/RefundProgress";
+import type { RefundRequestResponse } from "@/lib/types";
 import { currencyInput } from "../../../../packages/ui/money";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -78,6 +80,7 @@ describe("Storefront Phase 6 components and validation", () => {
   it.each([
     ["INR", "", null],
     ["INR", "1", 100],
+    ["USD", "50", 5000],
     ["USD", "1", 100],
     ["USD", "1.15", 115],
     ["JPY", "1234", 1234],
@@ -148,6 +151,7 @@ describe("Storefront Phase 6 components and validation", () => {
     fireEvent.change(screen.getByLabelText(`Requested Amount in ${currency}`, { exact: false }), {
       target: { value: input },
     });
+    if (input === "50") expect(screen.getByText(/requesting \$50.00 of \$1,180.00/)).toBeVisible();
     const reasonInput = screen.getByLabelText(/Refund Reason/i);
     fireEvent.change(reasonInput, { target: { value: "Damaged on arrival" } });
     fireEvent.click(
@@ -183,4 +187,17 @@ it("uses each currency's minor units and a separate MP4 upload limit", () => {
   const video = {type:"video/mp4",size:25*1024*1024};
   expect(validateEvidenceFile(video as File)).toBeNull();
   expect(validateEvidenceFile({...video,size:video.size+1} as File)).toContain("25 MB");
+});
+
+it("distinguishes unpaid policy decisions from reviewer decisions", () => {
+  const refund = {
+    status: "rejected", currency: "USD",
+    latest_decision: { rule_ids: ["order_state_check"], reasons: ["Order in status 'pending_payment' is not eligible for refund"] },
+  } as RefundRequestResponse;
+  const { rerender } = render(<RefundProgress refund={refund} />);
+  expect(screen.getByText(/hasn't been paid/)).toBeVisible();
+  expect(screen.queryByText(/reviewer/i)).toBeNull();
+  rerender(<RefundProgress refund={{ ...refund, approval: { decision: "rejected" } as RefundRequestResponse["approval"] }} />);
+  expect(screen.getByText(/reviewer declined/i)).toBeVisible();
+  cleanup();
 });

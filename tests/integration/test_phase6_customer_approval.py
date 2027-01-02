@@ -209,11 +209,34 @@ def test_phase6_customer_evidence_eligibility_timeline_and_separated_approval_ex
                 ).status_code
                 == 200
             )
+            quote = client.get(f"/api/v1/storefront/{tenant_slug}/cart", headers=cust_h).json()
+            assert (
+                quote["total_minor"]
+                == quote["subtotal_minor"] + quote["shipping_minor"] + quote["tax_minor"]
+            )
+            stale = client.post(
+                f"/api/v1/storefront/{tenant_slug}/checkout",
+                headers=cust_h,
+                json={"idempotency_key": key, "expected_total_minor": quote["total_minor"] + 1},
+            )
+            assert stale.status_code == 409
             chk = client.post(
                 f"/api/v1/storefront/{tenant_slug}/checkout",
                 headers=cust_h,
                 json={"idempotency_key": key},
             ).json()
+            assert chk["order"]["total_minor"] == quote["total_minor"]
+            unpaid = client.post(
+                f"/api/v1/storefront/{tenant_slug}/returns",
+                headers=cust_h,
+                json={
+                    "order_id": chk["order"]["id"],
+                    "reason": "Dead pixels",
+                    "items": [{"order_item_id": chk["order"]["items"][0]["id"], "quantity": 1}],
+                },
+            )
+            assert unpaid.status_code == 400
+            assert "order_not_returnable" in unpaid.text
             wh_payload = json.dumps(
                 {
                     "event": "payment.captured",

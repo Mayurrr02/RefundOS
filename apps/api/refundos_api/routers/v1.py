@@ -19,6 +19,7 @@ from refundos_api.routers.refunds import (
     reviewer_ticket_router,
     storefront_refund_router,
 )
+from refundos_api.routers.samples import router as samples_router
 from refundos_api.routers.storefront import router as storefront_router
 from refundos_api.routers.tenants import router as tenants_router
 from refundos_api.routers.webhooks import router as webhooks_router
@@ -30,6 +31,7 @@ router.include_router(platform_router)
 router.include_router(products_router)
 router.include_router(orders_router)
 router.include_router(storefront_router)
+router.include_router(samples_router)
 router.include_router(storefront_refund_router)
 router.include_router(admin_refund_router)
 router.include_router(reviewer_ticket_router)

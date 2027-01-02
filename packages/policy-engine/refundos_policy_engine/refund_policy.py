@@ -189,7 +189,11 @@ def evaluate_refund_policy(inp: RefundEvaluationInput) -> RefundEvaluationResult
         return _rejected(
             inp,
             remaining_minor=remaining_minor,
-            reason=f"Order in status '{inp.order_status}' is not eligible for refund",
+            reason=(
+                "This order isn't eligible because it hasn't been paid."
+                if inp.order_status in ("pending_payment", "payment_failed")
+                else "This order's status does not allow a refund."
+            ),
             rule_id="order_state_check",
         )
 

@@ -267,6 +267,13 @@ async def create_return_request(
                 status_code=status.HTTP_404_NOT_FOUND,
             )
 
+        if order.status not in ("paid", "fulfilled"):
+            raise AppError(
+                code="order_not_returnable",
+                message="Only paid or fulfilled orders can be returned.",
+                status_code=400,
+            )
+
         order_items = (
             (await session.execute(select(OrderItem).where(OrderItem.order_id == order.id)))
             .scalars()

@@ -162,7 +162,14 @@ async def _serialize_cart(session: AsyncSession, cart: Cart) -> CartResponse:
             )
         )
 
+    profile = (settings or {}).get("store")
+    tax, shipping, total = calculate_order_totals(
+        subtotal, StoreProfile.model_validate(profile) if profile else None
+    )
     return CartResponse(
+        tax_minor=tax,
+        shipping_minor=shipping,
+        total_minor=total,
         id=cart.id,
         tenant_id=cart.tenant_id,
         customer_id=cart.customer_id,
@@ -485,6 +492,15 @@ async def checkout(
                 status_code=400,
             )
         tax_minor, shipping_minor, total_minor = calculate_order_totals(subtotal_minor, store)
+
+        if (
+            payload.expected_total_minor is not None and payload.expected_total_minor != total_minor
+        ) or (payload.expected_currency is not None and payload.expected_currency != currency):
+            raise AppError(
+                code="checkout_total_changed",
+                message="Your total changed. Refresh checkout to review it before paying.",
+                status_code=409,
+            )
 
         order_id = uuid4()
         order_number = f"ORD-{order_id.hex[:10].upper()}"

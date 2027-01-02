@@ -39,6 +39,8 @@ export function OrderRefundPanel({
   const [refundReason, setRefundReason] = useState("");
   const money = currencyInput(order.currency);
   const [requestedAmount, setRequestedAmount] = useState("");
+  const preview = requestedAmount.trim() ? money.toMinor(requestedAmount.trim()) : null;
+  const returnable = ["paid", "fulfilled"].includes(order.status);
   const [idempotencyKey] = useState(makeIdempotencyKey);
   const [submittingRefund, setSubmittingRefund] = useState(false);
   const [createdRefund, setCreatedRefund] =
@@ -284,6 +286,8 @@ export function OrderRefundPanel({
           </button>
           <button
             type="button"
+            disabled={!returnable}
+            title={returnable ? undefined : "Only paid or fulfilled orders can be returned."}
             onClick={() => {
               setActiveForm("return");
               setActionError(null);
@@ -294,7 +298,7 @@ export function OrderRefundPanel({
                 : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
             }`}
           >
-            Request Return
+            {returnable ? "Request Return" : "Returns unavailable"}
           </button>
         </div>
 
@@ -363,6 +367,11 @@ export function OrderRefundPanel({
                 onChange={(e) => setRequestedAmount(e.target.value)}
                 className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 sm:w-72"
               />
+              <p aria-live="polite" className="mt-2 text-sm text-slate-700">
+                {preview !== null && preview > 0
+                  ? "You're requesting " + formatMoney(preview, order.currency) + " of " + formatMoney(order.total_minor, order.currency) + "."
+                  : null}
+              </p>
             </div>
             <button
               type="submit"

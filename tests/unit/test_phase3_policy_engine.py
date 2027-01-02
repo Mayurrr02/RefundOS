@@ -301,8 +301,11 @@ def test_store_profile_and_minor_units() -> None:
 
 def test_restricted_product_requires_itemized_eligible_return() -> None:
     item = PolicyOrderItemInput(
-        order_item_id=uuid4(), product_id=uuid4(), quantity_purchased=1,
-        unit_price_minor=1000, line_total_minor=1000,
+        order_item_id=uuid4(),
+        product_id=uuid4(),
+        quantity_purchased=1,
+        unit_price_minor=1000,
+        line_total_minor=1000,
     )
     other = item.model_copy(update={"order_item_id": uuid4(), "product_id": uuid4()})
     inp = _base_input(order_items=(item, other))

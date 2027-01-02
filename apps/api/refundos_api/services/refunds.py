@@ -400,11 +400,15 @@ async def _build_evaluation_input(
         blocking |= (RefundRequest.return_request_id == return_request_id) & (
             RefundRequest.status == RefundRequestStatus.SUCCEEDED.value
         )
-    duplicate = select(RefundRequest.id).where(
-        RefundRequest.order_id == order.id,
-        RefundRequest.id != refund_request_id,
-        blocking,
-    ).exists()
+    duplicate = (
+        select(RefundRequest.id)
+        .where(
+            RefundRequest.order_id == order.id,
+            RefundRequest.id != refund_request_id,
+            blocking,
+        )
+        .exists()
+    )
     prior_refunds = select(func.count(RefundRequest.id)).where(
         RefundRequest.customer_id == order.customer_id,
         RefundRequest.id != refund_request_id,
