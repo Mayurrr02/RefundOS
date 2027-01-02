@@ -169,6 +169,8 @@ async def test_status_lookup_suppresses_provider_description() -> None:
                 "id": "rfnd_123",
                 "payment_id": "pay_test123",
                 "status": "failed",
+                "amount": 300000,
+                "currency": "INR",
                 "error_description": "alice@example.com / 9876543210",
             },
         )
@@ -178,3 +180,4 @@ async def test_status_lookup_suppresses_provider_description() -> None:
             provider_refund_id="rfnd_123", provider_payment_id="pay_test123"
         )
     assert result.failure_reason == "Check the failed refund in Razorpay."
+    assert (result.amount_minor, result.currency) == (300000, "INR")

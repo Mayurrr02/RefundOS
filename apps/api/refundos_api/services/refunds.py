@@ -626,7 +626,7 @@ async def build_refund_timeline(
     for exe in executions:
         events.append(
             RefundTimelineEventResponse(
-                timestamp=exe.submitted_at or exe.created_at,
+                timestamp=exe.completed_at or exe.submitted_at or exe.created_at,
                 event_type=f"execution.{exe.status}",
                 summary=f"Refund execution status: {exe.status}",
                 details={

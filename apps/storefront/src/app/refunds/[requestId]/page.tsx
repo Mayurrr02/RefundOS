@@ -1,5 +1,6 @@
 "use client";
 
+import { useRefundSync } from "@/lib/useRefundSync";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
@@ -85,6 +86,7 @@ export default function RefundDetailPage() {
     if (!ready) return;
     void Promise.resolve().then(() => loadData());
   }, [ready, loadData]);
+  useRefundSync(refund ? [refund] : [], tenantSlug, token, loadData);
 
   const handleSubmitInfo = async (e: FormEvent) => {
     e.preventDefault();

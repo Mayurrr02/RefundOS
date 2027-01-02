@@ -391,7 +391,10 @@ class RazorpayTestAdapter:
         ):
             raise PaymentProviderError("Unexpected refund status", code="refund_response_invalid")
         status = normalize_razorpay_refund_status(str(data.get("status", "pending")))
+        amount, currency = data.get("amount"), data.get("currency")
         return RefundStatusResult(
+            amount_minor=amount if type(amount) is int else None,
+            currency=currency if isinstance(currency, str) else None,
             provider=self.provider_name,
             provider_refund_id=provider_refund_id,
             status=status,
